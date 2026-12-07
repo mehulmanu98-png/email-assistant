@@ -1,7 +1,6 @@
 import base64
 import hashlib
 import hmac
-import hashlib
 import secrets
 import re
 import logging
@@ -16,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
-from sqlalchemy import select, desc, func
+from sqlalchemy import select, desc, func, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -121,13 +120,22 @@ _OPEN_PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f9040100000
 @app.get("/api/open/{tracking_id}/{token}")
 def record_email_open(tracking_id: int, token: str, db: Session = Depends(get_db)):
     token_hash = hashlib.sha256(token.encode()).hexdigest()
-    row = db.scalar(select(EmailOpenTracking).where(EmailOpenTracking.id == tracking_id, EmailOpenTracking.token_hash == token_hash, EmailOpenTracking.enabled.is_(True)))
-    if row:
-        now = utcnow()
-        row.detected_count = (row.detected_count or 0) + 1
-        row.first_detected_at = row.first_detected_at or now
-        row.last_detected_at = now
-        db.commit()
+    now = utcnow()
+    # Atomic increment prevents concurrent image fetches from overwriting one another.
+    db.execute(
+        update(EmailOpenTracking)
+        .where(
+            EmailOpenTracking.id == tracking_id,
+            EmailOpenTracking.token_hash == token_hash,
+            EmailOpenTracking.enabled.is_(True),
+        )
+        .values(
+            detected_count=EmailOpenTracking.detected_count + 1,
+            first_detected_at=func.coalesce(EmailOpenTracking.first_detected_at, now),
+            last_detected_at=now,
+        )
+    )
+    db.commit()
     return Response(content=_OPEN_PIXEL, media_type="image/gif", headers={"Cache-Control":"no-store, no-cache, must-revalidate, max-age=0","Pragma":"no-cache","Expires":"0","X-Content-Type-Options":"nosniff"})
 
 @app.post("/api/activity")
