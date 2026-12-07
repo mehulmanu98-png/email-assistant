@@ -366,7 +366,7 @@ def send_icloud_forward(
     message["Message-ID"] = make_msgid()
     message.set_content(body)
     if tracking_url:
-        safe_body = html.escape(body).replace("\\n", "<br>\\n")
+        safe_body = html.escape(body).replace("\n", "<br>\n")
         message.add_alternative(f"<html><body>{safe_body}<img src=\"{html.escape(tracking_url, quote=True)}\" width=\"1\" height=\"1\" alt=\"\" style=\"display:none!important\" /></body></html>", subtype="html")
 
     attachments = _icloud_message_parts(account, source_message.provider_message_id) if include_attachments else []
@@ -416,7 +416,7 @@ def send_icloud(account: EmailAccount, to: list[str], cc: list[str], bcc: list[s
         message["References"] = (source_message.thread_key + " " + source_message.provider_message_id).strip()
     message.set_content(body)
     if tracking_url:
-        safe_body = html.escape(body).replace("\\n", "<br>\\n")
+        safe_body = html.escape(body).replace("\n", "<br>\n")
         message.add_alternative(f"<html><body>{safe_body}<img src=\"{html.escape(tracking_url, quote=True)}\" width=\"1\" height=\"1\" alt=\"\" style=\"display:none!important\" /></body></html>", subtype="html")
     for item in attachments or []:
         raw = base64.b64decode(item.get("data_base64", ""), validate=True)
