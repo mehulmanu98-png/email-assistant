@@ -1,4 +1,5 @@
 import base64
+import html
 import email
 import imaplib
 import re
@@ -342,7 +343,7 @@ def get_icloud_attachment(account: EmailAccount, message_id: str, index: int) ->
 def send_icloud_forward(
     account: EmailAccount, to: list[str], cc: list[str], bcc: list[str],
     subject: str, cover_note: str, source_message: StoredMessage,
-    include_attachments: bool = True,
+    include_attachments: bool = True, tracking_url: str | None = None,
 ) -> str:
     if not account.encrypted_secret:
         raise RuntimeError("The iCloud app-specific password is unavailable. Reconnect this account.")
@@ -364,6 +365,9 @@ def send_icloud_forward(
     message["Subject"] = subject
     message["Message-ID"] = make_msgid()
     message.set_content(body)
+    if tracking_url:
+        safe_body = html.escape(body).replace("\\n", "<br>\\n")
+        message.add_alternative(f"<html><body>{safe_body}<img src=\"{html.escape(tracking_url, quote=True)}\" width=\"1\" height=\"1\" alt=\"\" style=\"display:none!important\" /></body></html>", subtype="html")
 
     attachments = _icloud_message_parts(account, source_message.provider_message_id) if include_attachments else []
     total_size = 0
@@ -396,7 +400,7 @@ def send_icloud_forward(
 
 
 def send_icloud(account: EmailAccount, to: list[str], cc: list[str], bcc: list[str],
-                subject: str, body: str, source_message: StoredMessage | None = None, attachments: list[dict] | None = None) -> str:
+                subject: str, body: str, source_message: StoredMessage | None = None, attachments: list[dict] | None = None, tracking_url: str | None = None) -> str:
     if not account.encrypted_secret:
         raise RuntimeError("The iCloud app-specific password is unavailable. Reconnect this account.")
     password = get_fernet().decrypt(account.encrypted_secret.encode()).decode()
@@ -411,6 +415,9 @@ def send_icloud(account: EmailAccount, to: list[str], cc: list[str], bcc: list[s
         message["In-Reply-To"] = source_message.provider_message_id
         message["References"] = (source_message.thread_key + " " + source_message.provider_message_id).strip()
     message.set_content(body)
+    if tracking_url:
+        safe_body = html.escape(body).replace("\\n", "<br>\\n")
+        message.add_alternative(f"<html><body>{safe_body}<img src=\"{html.escape(tracking_url, quote=True)}\" width=\"1\" height=\"1\" alt=\"\" style=\"display:none!important\" /></body></html>", subtype="html")
     for item in attachments or []:
         raw = base64.b64decode(item.get("data_base64", ""), validate=True)
         mime = str(item.get("mime_type") or "application/octet-stream").split("/", 1)
