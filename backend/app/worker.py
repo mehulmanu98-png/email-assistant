@@ -2,6 +2,7 @@ import argparse
 import logging
 import re
 import secrets
+import hashlib
 import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -9,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import select, or_
 from sqlalchemy.exc import IntegrityError
 from .db import SessionLocal, init_db
-from .models import SyncJob, EmailAccount, ScheduleRun, UserSettings, WorkerLease, ReplyDraft, ForwardDraft, OutboundDraft, EmailMessage, ActivityLog
+from .models import SyncJob, EmailAccount, ScheduleRun, UserSettings, WorkerLease, ReplyDraft, ForwardDraft, OutboundDraft, EmailMessage, ActivityLog, EmailOpenTracking
 from .providers import sync_icloud, send_icloud, send_icloud_forward
 from .gmail import sync_gmail, send_gmail, send_gmail_forward
 from .conversation_sync import append_linked_email_messages
@@ -202,6 +203,16 @@ def run_send_once() -> bool:
             log.warning("Approved send draft %s could not be sent because its source account is unavailable.", draft.id)
             return True
 
+        tracking_kind = "reply" if isinstance(draft, ReplyDraft) else "forward" if isinstance(draft, ForwardDraft) else "outbound"
+        tracking_token = secrets.token_urlsafe(32)
+        tracking = EmailOpenTracking(
+            user_id=draft.user_id, draft_kind=tracking_kind, draft_id=draft.id,
+            token_hash=hashlib.sha256(tracking_token.encode()).hexdigest(), enabled=True,
+        )
+        db.add(tracking)
+        db.commit()
+        tracking_url = settings.frontend_origin.rstrip("/") + f"/api/open/{tracking.id}/{tracking_token}"
+
         try:
             if isinstance(draft, ForwardDraft):
                 if not source:
@@ -210,7 +221,7 @@ def run_send_once() -> bool:
                     provider_id = send_icloud_forward(
                         account, list(draft.to_json or []), list(draft.cc_json or []),
                         list(draft.bcc_json or []), draft.subject, draft.body, source,
-                        draft.include_attachments,
+                        draft.include_attachments, tracking_url,
                     )
                 elif account.provider == "gmail":
                     provider_id = send_gmail_forward(
@@ -226,7 +237,7 @@ def run_send_once() -> bool:
                 if account.provider == "icloud":
                     provider_id = send_icloud(
                         account, list(draft.to_json or []), list(draft.cc_json or []),
-                        list(draft.bcc_json or []), draft.subject, draft.body, source,
+                        list(draft.bcc_json or []), draft.subject, draft.body, source, tracking_url=tracking_url,
                     )
                 elif account.provider == "gmail":
                     provider_id = send_gmail(
@@ -239,7 +250,7 @@ def run_send_once() -> bool:
                 if account.provider == "icloud":
                     provider_id = send_icloud(
                         account, list(draft.to_json or []), list(draft.cc_json or []),
-                        list(draft.bcc_json or []), draft.subject, draft.body, None, draft.attachments_json or [],
+                        list(draft.bcc_json or []), draft.subject, draft.body, None, draft.attachments_json or [], tracking_url=tracking_url,
                     )
                 elif account.provider == "gmail":
                     provider_id = send_gmail(
