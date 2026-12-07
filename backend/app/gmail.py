@@ -321,7 +321,7 @@ def send_gmail_forward(
     message["Message-ID"] = make_msgid()
     message.set_content(body)
     if tracking_url:
-        safe_body = html.escape(body).replace("\\n", "<br>\\n")
+        safe_body = html.escape(body).replace("\n", "<br>\n")
         message.add_alternative(f"<html><body>{safe_body}<img src=\"{html.escape(tracking_url, quote=True)}\" width=\"1\" height=\"1\" alt=\"\" style=\"display:none!important\" /></body></html>", subtype="html")
 
     if include_attachments:
@@ -377,7 +377,7 @@ def send_gmail(db: Session, account: EmailAccount, to: list[str], cc: list[str],
             message["References"] = (headers.get("references", "") + " " + headers["message-id"]).strip()
     message.set_content(body)
     if tracking_url:
-        safe_body = html.escape(body).replace("\\n", "<br>\\n")
+        safe_body = html.escape(body).replace("\n", "<br>\n")
         message.add_alternative(f"<html><body>{safe_body}<img src=\"{html.escape(tracking_url, quote=True)}\" width=\"1\" height=\"1\" alt=\"\" style=\"display:none!important\" /></body></html>", subtype="html")
     for item in attachments or []:
         raw = base64.b64decode(item.get("data_base64", ""), validate=True)
