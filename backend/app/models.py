@@ -157,6 +157,20 @@ class OutboundDraft(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class EmailOpenTracking(Base):
+    __tablename__ = "email_open_tracking"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    draft_kind: Mapped[str] = mapped_column(String(20), index=True)
+    draft_id: Mapped[int] = mapped_column(Integer, index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    detected_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    first_detected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_detected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class FollowUp(Base):
     __tablename__ = "follow_ups"
     id: Mapped[int] = mapped_column(primary_key=True)

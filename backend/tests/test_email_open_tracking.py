@@ -1,0 +1,81 @@
+import hashlib
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.db import Base
+from app.main import record_email_open
+from app.models import EmailOpenTracking, User
+
+
+def make_db():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = factory()
+    user = User(email="tracking-test@example.com", password_hash="test")
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return engine, db, user
+
+
+def test_valid_open_records_count_and_first_last_timestamps():
+    engine, db, user = make_db()
+    token = "a-long-random-test-token"
+    row = EmailOpenTracking(
+        user_id=user.id,
+        draft_kind="outbound",
+        draft_id=1,
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        enabled=True,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    response = record_email_open(row.id, token, db)
+
+    db.refresh(row)
+    assert response.status_code == 200
+    assert response.media_type == "image/gif"
+    assert row.detected_count == 1
+    assert row.first_detected_at is not None
+    assert row.last_detected_at is not None
+
+    first_seen = row.first_detected_at
+    record_email_open(row.id, token, db)
+    db.refresh(row)
+    assert row.detected_count == 2
+    assert row.first_detected_at == first_seen
+    assert row.last_detected_at >= first_seen
+    db.close()
+    engine.dispose()
+
+
+def test_invalid_or_disabled_tracking_token_does_not_increment():
+    engine, db, user = make_db()
+    token = "another-random-test-token"
+    row = EmailOpenTracking(
+        user_id=user.id,
+        draft_kind="reply",
+        draft_id=2,
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        enabled=False,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    record_email_open(row.id, "wrong-token", db)
+    record_email_open(row.id, token, db)
+    db.refresh(row)
+    assert row.detected_count == 0
+    assert row.first_detected_at is None
+    db.close()
+    engine.dispose()

@@ -50,8 +50,8 @@ def test_approved_outbound_draft_is_sent_once_by_worker(monkeypatch):
     engine, factory, draft_id = _worker_db(monkeypatch)
     sent = []
 
-    def fake_send(account, to, cc, bcc, subject, body, source, attachments=None):
-        sent.append((account.email, to, subject, body))
+    def fake_send(account, to, cc, bcc, subject, body, source, attachments=None, tracking_url=None):
+        sent.append((account.email, to, subject, body, tracking_url))
         return "<provider-message-id>"
 
     monkeypatch.setattr(worker, "send_icloud", fake_send)
@@ -64,6 +64,7 @@ def test_approved_outbound_draft_is_sent_once_by_worker(monkeypatch):
     assert draft.status == "sent"
     assert draft.provider_sent_id == "<provider-message-id>"
     assert len(sent) == 1
+    assert sent[0][4] and "/api/open/" in sent[0][4]
     db.close()
     engine.dispose()
 

@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
-from sqlalchemy import select, desc, func
+from sqlalchemy import select, desc, func, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -24,7 +24,7 @@ from .db import get_db, init_db, SessionLocal
 from .models import (
     User, EmailAccount, EmailMessage, EmailActionJob, ReplyDraft, ForwardDraft, OutboundDraft, FollowUp, AITask,
     AIConversation, SyncJob, OAuthState, BlockedSender, UserSettings, LoginThrottle, AppleDevice,
-    AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, utcnow
+    AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, EmailOpenTracking, utcnow
 )
 from .security import (
     hash_password, verify_password, create_access_token, current_user,
@@ -113,6 +113,30 @@ def startup():
     import threading
     for pending_id in pending_ids:
         threading.Thread(target=_run_email_action_job, args=(pending_id,), daemon=True).start()
+
+
+_OPEN_PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b")
+
+@app.get("/api/open/{tracking_id}/{token}")
+def record_email_open(tracking_id: int, token: str, db: Session = Depends(get_db)):
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    now = utcnow()
+    # Atomic increment prevents concurrent image fetches from overwriting one another.
+    db.execute(
+        update(EmailOpenTracking)
+        .where(
+            EmailOpenTracking.id == tracking_id,
+            EmailOpenTracking.token_hash == token_hash,
+            EmailOpenTracking.enabled.is_(True),
+        )
+        .values(
+            detected_count=EmailOpenTracking.detected_count + 1,
+            first_detected_at=func.coalesce(EmailOpenTracking.first_detected_at, now),
+            last_detected_at=now,
+        )
+    )
+    db.commit()
+    return Response(content=_OPEN_PIXEL, media_type="image/gif", headers={"Cache-Control":"no-store, no-cache, must-revalidate, max-age=0","Pragma":"no-cache","Expires":"0","X-Content-Type-Options":"nosniff"})
 
 @app.post("/api/activity")
 def record_activity(data: ActivityLogIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -1186,6 +1210,13 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
     visible_statuses = ["queued", "sending", "sent", "send_uncertain", "failed"]
     output = []
 
+    def open_tracking(kind: str, draft_id: int):
+        item = db.scalar(select(EmailOpenTracking).where(EmailOpenTracking.user_id == user.id, EmailOpenTracking.draft_kind == kind, EmailOpenTracking.draft_id == draft_id))
+        if not item:
+            return {"tracking_enabled": False, "detected_open_count": 0, "first_detected_at": None, "last_detected_at": None}
+        return {"tracking_enabled": item.enabled, "detected_open_count": item.detected_count or 0, "first_detected_at": item.first_detected_at, "last_detected_at": item.last_detected_at}
+
+
     replies = db.scalars(select(ReplyDraft).where(
         ReplyDraft.user_id == user.id,
         ReplyDraft.status.in_(visible_statuses),
@@ -1201,6 +1232,7 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.updated_at, "updated_at": draft.updated_at,
+            **open_tracking("reply", draft.id),
         })
 
     forwards = db.scalars(select(ForwardDraft).where(
@@ -1218,6 +1250,7 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.updated_at, "updated_at": draft.updated_at,
+            **open_tracking("forward", draft.id),
         })
 
     outbound = db.scalars(select(OutboundDraft).where(
@@ -1234,6 +1267,7 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.created_at, "updated_at": draft.updated_at,
+            **open_tracking("outbound", draft.id),
         })
 
     output.sort(key=lambda item: item.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
