@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import hashlib
 import secrets
 import re
 import logging
@@ -24,7 +25,7 @@ from .db import get_db, init_db, SessionLocal
 from .models import (
     User, EmailAccount, EmailMessage, EmailActionJob, ReplyDraft, ForwardDraft, OutboundDraft, FollowUp, AITask,
     AIConversation, SyncJob, OAuthState, BlockedSender, UserSettings, LoginThrottle, AppleDevice,
-    AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, utcnow
+    AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, EmailOpenTracking, utcnow
 )
 from .security import (
     hash_password, verify_password, create_access_token, current_user,
@@ -113,6 +114,21 @@ def startup():
     import threading
     for pending_id in pending_ids:
         threading.Thread(target=_run_email_action_job, args=(pending_id,), daemon=True).start()
+
+
+_OPEN_PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b")
+
+@app.get("/api/open/{tracking_id}/{token}")
+def record_email_open(tracking_id: int, token: str, db: Session = Depends(get_db)):
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    row = db.scalar(select(EmailOpenTracking).where(EmailOpenTracking.id == tracking_id, EmailOpenTracking.token_hash == token_hash, EmailOpenTracking.enabled.is_(True)))
+    if row:
+        now = utcnow()
+        row.detected_count = (row.detected_count or 0) + 1
+        row.first_detected_at = row.first_detected_at or now
+        row.last_detected_at = now
+        db.commit()
+    return Response(content=_OPEN_PIXEL, media_type="image/gif", headers={"Cache-Control":"no-store, no-cache, must-revalidate, max-age=0","Pragma":"no-cache","Expires":"0","X-Content-Type-Options":"nosniff"})
 
 @app.post("/api/activity")
 def record_activity(data: ActivityLogIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -1186,6 +1202,13 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
     visible_statuses = ["queued", "sending", "sent", "send_uncertain", "failed"]
     output = []
 
+    def open_tracking(kind: str, draft_id: int):
+        item = db.scalar(select(EmailOpenTracking).where(EmailOpenTracking.user_id == user.id, EmailOpenTracking.draft_kind == kind, EmailOpenTracking.draft_id == draft_id))
+        if not item:
+            return {"tracking_enabled": False, "detected_open_count": 0, "first_detected_at": None, "last_detected_at": None}
+        return {"tracking_enabled": item.enabled, "detected_open_count": item.detected_count or 0, "first_detected_at": item.first_detected_at, "last_detected_at": item.last_detected_at}
+
+
     replies = db.scalars(select(ReplyDraft).where(
         ReplyDraft.user_id == user.id,
         ReplyDraft.status.in_(visible_statuses),
@@ -1201,6 +1224,8 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.updated_at, "updated_at": draft.updated_at,
+            **open_tracking("reply", draft.id),
+            **open_tracking("forward", draft.id),
         })
 
     forwards = db.scalars(select(ForwardDraft).where(
@@ -1234,6 +1259,7 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.created_at, "updated_at": draft.updated_at,
+            **open_tracking("outbound", draft.id),
         })
 
     output.sort(key=lambda item: item.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
