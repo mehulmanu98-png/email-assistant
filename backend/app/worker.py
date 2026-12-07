@@ -227,7 +227,7 @@ def run_send_once() -> bool:
                     provider_id = send_gmail_forward(
                         db, account, list(draft.to_json or []), list(draft.cc_json or []),
                         list(draft.bcc_json or []), draft.subject, draft.body, source,
-                        draft.include_attachments,
+                        draft.include_attachments, tracking_url,
                     )
                 else:
                     raise RuntimeError("Unsupported provider.")
@@ -242,7 +242,7 @@ def run_send_once() -> bool:
                 elif account.provider == "gmail":
                     provider_id = send_gmail(
                         db, account, list(draft.to_json or []), list(draft.cc_json or []),
-                        list(draft.bcc_json or []), draft.subject, draft.body, source,
+                        list(draft.bcc_json or []), draft.subject, draft.body, source, tracking_url=tracking_url,
                     )
                 else:
                     raise RuntimeError("Unsupported provider.")
@@ -255,7 +255,7 @@ def run_send_once() -> bool:
                 elif account.provider == "gmail":
                     provider_id = send_gmail(
                         db, account, list(draft.to_json or []), list(draft.cc_json or []),
-                        list(draft.bcc_json or []), draft.subject, draft.body, None, draft.attachments_json or [],
+                        list(draft.bcc_json or []), draft.subject, draft.body, None, draft.attachments_json or [], tracking_url=tracking_url,
                     )
                 else:
                     raise RuntimeError("Unsupported provider.")
