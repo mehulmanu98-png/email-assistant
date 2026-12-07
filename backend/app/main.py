@@ -1225,7 +1225,6 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.updated_at, "updated_at": draft.updated_at,
             **open_tracking("reply", draft.id),
-            **open_tracking("forward", draft.id),
         })
 
     forwards = db.scalars(select(ForwardDraft).where(
@@ -1243,6 +1242,7 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.updated_at, "updated_at": draft.updated_at,
+            **open_tracking("forward", draft.id),
         })
 
     outbound = db.scalars(select(OutboundDraft).where(
