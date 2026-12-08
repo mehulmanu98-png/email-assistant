@@ -155,10 +155,10 @@ def test_icloud_seen_flag_parses_flags_separately():
         def __init__(self, rows): self.rows, self.calls = rows, []
         def uid(self, *args): self.calls.append(args); return "OK", self.rows
 
-    client = FakeFlagsIMAP([(b"17 (UID 17 FLAGS (\\\\Seen \\\\Answered))",)])
+    client = FakeFlagsIMAP([(b"17 (UID 17 FLAGS (\\Seen \\Answered))",)])
     assert _icloud_seen_flag(client, b"17") is True
     assert client.calls == [("FETCH", b"17", "(UID FLAGS)")]
-    unread = FakeFlagsIMAP([(b"17 (UID 17 FLAGS (\\\\Answered))",)])
+    unread = FakeFlagsIMAP([(b"17 (UID 17 FLAGS (\\Answered))",)])
     assert _icloud_seen_flag(unread, b"17") is False
 
 
