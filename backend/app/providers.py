@@ -59,6 +59,23 @@ def _connect(account: EmailAccount):
     client.login(account.email, password)
     return client, password
 
+def _icloud_seen_flag(client, uid: bytes) -> bool:
+    """Read authoritative Seen state separately from message-body FETCH data."""
+    status, rows = client.uid("FETCH", uid, "(UID FLAGS)")
+    if status != "OK":
+        raise RuntimeError("Could not retrieve iCloud read status for a message.")
+    for row in rows or []:
+        payload = row[0] if isinstance(row, tuple) and row else row
+        if isinstance(payload, str):
+            payload = payload.encode()
+        if not isinstance(payload, bytes):
+            continue
+        match = re.search(rb"FLAGS\\s*\\(([^)]*)\\)", payload, re.IGNORECASE)
+        if match:
+            flags = match.group(1).lower().split()
+            return b"\\\\seen" in flags
+    raise RuntimeError("iCloud did not return FLAGS while syncing a message; read status was left unchanged.")
+
 def sync_icloud(db: Session, account: EmailAccount) -> int:
     from .config import settings
     client, _ = _connect(account)
@@ -93,11 +110,12 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
         batch = identifiers[:settings.max_messages_per_sync]
         imported = 0
         for uid in batch:
-            status, payload = client.uid("FETCH", uid, "(BODY.PEEK[] FLAGS)")
+            status, payload = client.uid("FETCH", uid, "(BODY.PEEK[])")
             if status != "OK" or not payload or not isinstance(payload[0], tuple):
                 continue
             raw = payload[0][1]
-            metadata = payload[0][0] if isinstance(payload[0][0], bytes) else str(payload[0][0]).encode()
+            # Fetch flags independently because BODY literal metadata can split.
+            is_read = _icloud_seen_flag(client, uid)
             parsed = email.message_from_bytes(raw)
             message_id = (parsed.get("Message-ID") or "").strip()
             if not message_id:
