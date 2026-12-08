@@ -70,10 +70,10 @@ def _icloud_seen_flag(client, uid: bytes) -> bool:
             payload = payload.encode()
         if not isinstance(payload, bytes):
             continue
-        match = re.search(rb"FLAGS\\s*\\(([^)]*)\\)", payload, re.IGNORECASE)
+        match = re.search(rb"FLAGS\s*\(([^)]*)\)", payload, re.IGNORECASE)
         if match:
             flags = match.group(1).lower().split()
-            return b"\\\\seen" in flags
+            return b"\\seen" in flags
     raise RuntimeError("iCloud did not return FLAGS while syncing a message; read status was left unchanged.")
 
 def sync_icloud(db: Session, account: EmailAccount) -> int:
