@@ -24,7 +24,7 @@ from .db import get_db, init_db, SessionLocal
 from .models import (
     User, EmailAccount, EmailMessage, EmailActionJob, ReplyDraft, ForwardDraft, OutboundDraft, FollowUp, AITask,
     AIConversation, SyncJob, OAuthState, BlockedSender, UserSettings, LoginThrottle, AppleDevice,
-    AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, EmailOpenTracking, utcnow
+    AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, EmailOpenTracking, ExternalSentMessage, utcnow
 )
 from .security import (
     hash_password, verify_password, create_access_token, current_user,
@@ -1268,6 +1268,24 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.created_at, "updated_at": draft.updated_at,
             **open_tracking("outbound", draft.id),
+        })
+
+    external_rows = db.scalars(select(ExternalSentMessage).where(
+        ExternalSentMessage.user_id == user.id
+    ).order_by(desc(ExternalSentMessage.sent_at)).limit(200)).all()
+    for item in external_rows:
+        account = db.get(EmailAccount, item.account_id)
+        output.append({
+            "id": f"external-{item.id}", "draft_id": item.id, "kind": "external",
+            "source_message_id": None, "account_id": item.account_id,
+            "from_account": account.email if account else None,
+            "to": item.recipients_json or [], "cc": item.cc_json or [], "bcc": [],
+            "subject": item.subject, "body": item.body_text, "status": "sent",
+            "provider_sent_id": item.provider_message_id,
+            "created_at": item.sent_at, "updated_at": item.sent_at,
+            "tracking_enabled": False, "detected_open_count": 0,
+            "first_detected_at": None, "last_detected_at": None,
+            "external_send": True,
         })
 
     output.sort(key=lambda item: item.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
