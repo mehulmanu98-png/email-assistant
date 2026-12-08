@@ -146,3 +146,26 @@ def test_icloud_read_state_fails_when_seen_flag_is_not_confirmed(monkeypatch):
 
     with pytest.raises(RuntimeError, match="different read state"):
         providers.set_icloud_read(account, "<mail@example.com>", True)
+
+
+def test_icloud_seen_flag_parses_flags_separately():
+    from app.providers import _icloud_seen_flag
+
+    class FakeFlagsIMAP:
+        def __init__(self, rows): self.rows, self.calls = rows, []
+        def uid(self, *args): self.calls.append(args); return "OK", self.rows
+
+    client = FakeFlagsIMAP([(b"17 (UID 17 FLAGS (\\\\Seen \\\\Answered))",)])
+    assert _icloud_seen_flag(client, b"17") is True
+    assert client.calls == [("FETCH", b"17", "(UID FLAGS)")]
+    unread = FakeFlagsIMAP([(b"17 (UID 17 FLAGS (\\\\Answered))",)])
+    assert _icloud_seen_flag(unread, b"17") is False
+
+
+def test_icloud_seen_flag_missing_metadata_is_not_treated_as_unread():
+    import pytest
+    from app.providers import _icloud_seen_flag
+    class FakeFlagsIMAP:
+        def uid(self, *args): return "OK", [(b"17 (UID 17)",)]
+    with pytest.raises(RuntimeError, match="did not return FLAGS"):
+        _icloud_seen_flag(FakeFlagsIMAP(), b"17")
