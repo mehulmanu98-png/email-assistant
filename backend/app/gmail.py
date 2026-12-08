@@ -189,6 +189,43 @@ def sync_gmail(db: Session, account: EmailAccount, limit: int = 500) -> int:
     db.commit()
     return imported
 
+def sync_gmail_sent(db: Session, account: EmailAccount, limit: int = 300) -> int:
+    """Import messages from Gmail's Sent label, including mail sent by other clients."""
+    from email.utils import getaddresses
+    from .models import ExternalSentMessage
+    existing_count = db.query(ExternalSentMessage).filter(ExternalSentMessage.account_id == account.id).count()
+    last = (datetime.now(timezone.utc) - timedelta(days=90)) if not existing_count else (
+        account.last_sync_at or datetime.now(timezone.utc) - timedelta(days=2))
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    after = int((last - timedelta(days=2)).timestamp())
+    data = gmail_request(db, account, "GET", "/messages", params={"q": f"in:sent after:{after}", "maxResults": min(limit, 500)})
+    imported = 0
+    for item in data.get("messages", []):
+        provider_id = item["id"]
+        if db.scalar(select(ExternalSentMessage).where(ExternalSentMessage.account_id == account.id, ExternalSentMessage.provider_message_id == provider_id)):
+            continue
+        message = gmail_request(db, account, "GET", "/messages/" + provider_id, params={"format": "full"})
+        payload = message.get("payload") or {}
+        parsed = parse_gmail_message(payload)
+        headers = {str(h.get("name", "")).lower(): str(h.get("value", "")) for h in (payload.get("headers") or [])}
+        to_values = [address for _, address in getaddresses([headers.get("to", "")]) if address]
+        cc_values = [address for _, address in getaddresses([headers.get("cc", "")]) if address]
+        try:
+            sent_at = datetime.fromtimestamp(int(message.get("internalDate", "0")) / 1000, timezone.utc)
+        except Exception:
+            sent_at = datetime.now(timezone.utc)
+        db.add(ExternalSentMessage(
+            user_id=account.user_id, account_id=account.id, provider_message_id=provider_id,
+            thread_key=str(message.get("threadId") or provider_id), sender=parsed["sender"],
+            recipients_json=to_values, cc_json=cc_values, subject=parsed["subject"],
+            body_text=parsed["body"], body_html=parsed["body_html"], sent_at=sent_at,
+            has_attachments=parsed["has_attachments"]))
+        imported += 1
+    db.commit()
+    return imported
+
+
 MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
 
