@@ -157,6 +157,57 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
         except Exception:
             pass
 
+def sync_icloud_sent(db: Session, account: EmailAccount, limit: int = 300) -> int:
+    """Import messages sent outside the assistant from iCloud's Sent Messages folder."""
+    from email.utils import getaddresses
+    from .models import ExternalSentMessage
+    client, _ = _connect(account)
+    try:
+        status, _ = client.select('"Sent Messages"', readonly=True)
+        if status != "OK":
+            return 0
+        existing_count = db.query(ExternalSentMessage).filter(ExternalSentMessage.account_id == account.id).count()
+        since_dt = (datetime.now(timezone.utc) - timedelta(days=90)) if not existing_count else (
+            account.last_sync_at or datetime.now(timezone.utc) - timedelta(days=2))
+        if since_dt.tzinfo is None:
+            since_dt = since_dt.replace(tzinfo=timezone.utc)
+        status, data = client.uid("SEARCH", None, "SINCE", (since_dt - timedelta(days=2)).strftime("%d-%b-%Y"))
+        if status != "OK":
+            raise RuntimeError("iCloud Sent folder search failed.")
+        imported = 0
+        for uid in (data[0] or b"").split()[-limit:]:
+            status, payload = client.uid("FETCH", uid, "(BODY.PEEK[])")
+            if status != "OK" or not payload or not isinstance(payload[0], tuple):
+                continue
+            parsed = email.message_from_bytes(payload[0][1])
+            message_id = (parsed.get("Message-ID") or "").strip() or f"icloud-sent-uid-{uid.decode(errors='ignore')}"
+            if db.scalar(select(ExternalSentMessage).where(ExternalSentMessage.account_id == account.id, ExternalSentMessage.provider_message_id == message_id)):
+                continue
+            try:
+                sent_at = email.utils.parsedate_to_datetime(parsed.get("Date")) if parsed.get("Date") else datetime.now(timezone.utc)
+                if sent_at.tzinfo is None:
+                    sent_at = sent_at.replace(tzinfo=timezone.utc)
+            except Exception:
+                sent_at = datetime.now(timezone.utc)
+            to_values = [address for _, address in getaddresses([parsed.get("To", "")]) if address]
+            cc_values = [address for _, address in getaddresses([parsed.get("Cc", "")]) if address]
+            has_attachments = any(part.get_filename() or part.get_content_disposition() == "attachment" for part in (parsed.walk() if parsed.is_multipart() else []))
+            db.add(ExternalSentMessage(
+                user_id=account.user_id, account_id=account.id, provider_message_id=message_id,
+                thread_key=(parsed.get("References") or parsed.get("In-Reply-To") or message_id)[:500],
+                sender=decode_mime(parsed.get("From")), recipients_json=to_values, cc_json=cc_values,
+                subject=decode_mime(parsed.get("Subject")), body_text=_plain_body(parsed), body_html=_html_body(parsed),
+                sent_at=sent_at, has_attachments=has_attachments))
+            imported += 1
+        db.commit()
+        return imported
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+
 def _read_icloud_uidvalidity(client) -> str | None:
     """Read current mailbox UIDVALIDITY, needed to make stored UID actions safe."""
     try:
