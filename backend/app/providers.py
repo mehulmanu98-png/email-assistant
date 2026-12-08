@@ -110,7 +110,7 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
             if existing:
                 # Provider flags are authoritative during sync. This keeps read
                 # state consistent when messages are read or unread in Apple Mail.
-                existing.is_read = (b"\\\\Seen" in metadata)
+                existing.is_read = (b"\\Seen" in metadata)
                 # Backfill the original HTML alternative for older messages.
                 if not existing.body_html:
                     existing.body_html = _html_body(parsed)
