@@ -108,8 +108,10 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
                 StoredMessage.provider_message_id == message_id
             ))
             if existing:
-                # Backfill the original HTML alternative for messages imported
-                # before rich email rendering was introduced.
+                # Provider flags are authoritative during sync. This keeps read
+                # state consistent when messages are read or unread in Apple Mail.
+                existing.is_read = (b"\\Seen" in metadata)
+                # Backfill the original HTML alternative for older messages.
                 if not existing.body_html:
                     existing.body_html = _html_body(parsed)
                     if not existing.body_text:
