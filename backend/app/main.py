@@ -1270,10 +1270,13 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             **open_tracking("outbound", draft.id),
         })
 
-    known_provider_ids = {item.get("provider_sent_id") for item in output if item.get("provider_sent_id")}\n    external_rows = db.scalars(select(ExternalSentMessage).where(
+    known_provider_ids = {item.get("provider_sent_id") for item in output if item.get("provider_sent_id")}
+    external_rows = db.scalars(select(ExternalSentMessage).where(
         ExternalSentMessage.user_id == user.id
     ).order_by(desc(ExternalSentMessage.sent_at)).limit(200)).all()
     for item in external_rows:
+        if item.provider_message_id in known_provider_ids:
+            continue
         account = db.get(EmailAccount, item.account_id)
         output.append({
             "id": f"external-{item.id}", "draft_id": item.id, "kind": "external",
