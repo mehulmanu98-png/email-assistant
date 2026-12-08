@@ -157,6 +157,25 @@ class OutboundDraft(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class ExternalSentMessage(Base):
+    __tablename__ = "external_sent_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("email_accounts.id", ondelete="CASCADE"), index=True)
+    provider_message_id: Mapped[str] = mapped_column(String(500))
+    thread_key: Mapped[str] = mapped_column(String(500), default="")
+    sender: Mapped[str] = mapped_column(String(500), default="")
+    recipients_json: Mapped[list] = mapped_column(JSON, default=list)
+    cc_json: Mapped[list] = mapped_column(JSON, default=list)
+    subject: Mapped[str] = mapped_column(Text, default="")
+    body_text: Mapped[str] = mapped_column(Text, default="")
+    body_html: Mapped[str] = mapped_column(Text, default="")
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    has_attachments: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (Index("ix_external_sent_provider_id", "account_id", "provider_message_id", unique=True),)
+
+
 class EmailOpenTracking(Base):
     __tablename__ = "email_open_tracking"
     id: Mapped[int] = mapped_column(primary_key=True)
