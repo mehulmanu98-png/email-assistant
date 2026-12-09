@@ -128,7 +128,7 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
             if existing:
                 # Provider flags are authoritative during sync. This keeps read
                 # state consistent when messages are read or unread in Apple Mail.
-                existing.is_read = (b"\\Seen" in metadata)
+                existing.is_read = (is_read)
                 # Backfill the original HTML alternative for older messages.
                 if not existing.body_html:
                     existing.body_html = _html_body(parsed)
@@ -155,7 +155,7 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
                     decode_mime(parsed.get("To")), decode_mime(parsed.get("Cc"))
                 ] if v),
                 subject=decode_mime(parsed.get("Subject")), received_at=received,
-                snippet=body[:240], body_text=body, body_html=_html_body(parsed), is_read=(b"\\Seen" in metadata),
+                snippet=body[:240], body_text=body, body_html=_html_body(parsed), is_read=(is_read),
                 has_attachments=has_attachments
             ))
             imported += 1
