@@ -20,14 +20,44 @@ MAX_ATTACHMENTS_PER_EMAIL = 8
 def _gemini_text(prompt: str) -> str:
     if not settings.gemini_api_key:
         return ""
-    response = httpx.post(
-        "https://generativelanguage.googleapis.com/v1beta/interactions",
-        headers={"x-goog-api-key": settings.gemini_api_key, "Content-Type": "application/json"},
-        json={"model": settings.gemini_model, "store": False, "input": prompt},
-        timeout=60.0,
-    )
-    response.raise_for_status()
-    payload = response.json()
+
+    headers = {"x-goog-api-key": settings.gemini_api_key, "Content-Type": "application/json"}
+    body = {"model": settings.gemini_model, "store": False, "input": prompt}
+    last_error = None
+    # Free-tier capacity/rate-limit responses can be transient. Retry only transient
+    # failures; never switch provider, model tier, or paid billing.
+    for attempt in range(3):
+        try:
+            response = httpx.post(
+                "https://generativelanguage.googleapis.com/v1beta/interactions",
+                headers=headers,
+                json=body,
+                timeout=90.0,
+            )
+            if response.status_code in (429, 500, 502, 503, 504):
+                last_error = RuntimeError(
+                    f"Gemini API temporary HTTP {response.status_code}: {response.text[:300]}"
+                )
+                if attempt < 2:
+                    import time
+                    time.sleep(2 ** (attempt + 1))
+                    continue
+                raise last_error
+            if response.is_error:
+                raise RuntimeError(
+                    f"Gemini API HTTP {response.status_code}: {response.text[:500]}"
+                )
+            payload = response.json()
+            break
+        except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            last_error = exc
+            if attempt < 2:
+                import time
+                time.sleep(2 ** (attempt + 1))
+                continue
+            raise RuntimeError(f"Gemini API request failed after retries ({type(exc).__name__})") from exc
+    else:
+        raise RuntimeError("Gemini API request failed after retries") from last_error
     parts = [
         part.get("text", "")
         for step in payload.get("steps", []) if step.get("type") == "model_output"
@@ -147,5 +177,5 @@ def enrich_synced_messages(db, account: EmailAccount, batch_size: int = 20) -> d
                 message=f"Automatic summary generation failed for email record #{message_id} ({type(exc).__name__}).",
             ))
             db.commit()
-            log.warning("Background email enrichment failed for message %s (%s)", message_id, type(exc).__name__)
+            log.warning("Background email enrichment failed for message %s (%s): %s", message_id, type(exc).__name__, str(exc)[:500])
     return {"processed": processed, "failed": failed, "remaining": max(0, len(rows) - processed - failed)}
