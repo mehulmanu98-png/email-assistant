@@ -3,6 +3,7 @@ name: Scheduled mailbox sync
 on:
   schedule:
     # Poll the durable Neon queue every five minutes. GitHub may delay scheduled runs.
+    # Manual AI verification jobs are processed through the same protected worker.
     # The worker checks the user's 08:00, 12:00 and 17:00 Asia/Kolkata sync slots.
     - cron: "*/5 * * * *"
   workflow_dispatch:
