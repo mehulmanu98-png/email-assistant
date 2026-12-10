@@ -17,6 +17,17 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_background_summaries_enabled: bool = False
     gemini_model: str = "gemini-3.8-flash"
+    # Additional free-tier providers are opt-in and remain disabled until credentials are configured.
+    groq_enabled: bool = False
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-20b"
+    cloudflare_ai_enabled: bool = False
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cloudflare_model: str = "@cf/zai-org/glm-4.7-flash"
+    openrouter_enabled: bool = False
+    openrouter_api_key: str = ""
+    openrouter_model: str = ""
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8080/api/oauth/gmail/callback"
