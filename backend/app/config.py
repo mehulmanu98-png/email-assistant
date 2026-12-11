@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.8-flash"
     # Additional free-tier providers are opt-in and remain disabled until credentials are configured.
     groq_enabled: bool = False
+    groq_zdr_confirmed: bool = False
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-20b"
     cloudflare_ai_enabled: bool = False
