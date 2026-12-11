@@ -22,7 +22,7 @@ class ProviderUnavailable(RuntimeError):
 def enabled_external_providers() -> list[str]:
     """Return providers explicitly enabled and fully configured by environment settings."""
     enabled: list[str] = []
-    if settings.groq_enabled and settings.groq_api_key:
+    if settings.groq_enabled and settings.groq_zdr_confirmed and settings.groq_api_key:
         enabled.append("groq")
     if settings.cloudflare_ai_enabled and settings.cloudflare_account_id and settings.cloudflare_api_token:
         enabled.append("cloudflare")
