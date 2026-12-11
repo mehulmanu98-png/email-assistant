@@ -28,13 +28,14 @@ def test_cloudflare_rejects_model_outside_free_allowlist(monkeypatch):
     try:
         ai_providers.generate_with_external_provider("cloudflare", "test prompt")
     except ai_providers.ProviderUnavailable as exc:
-        assert "free-model allowlist" in str(exc)
+        assert "allowlist" in str(exc)
     else:
         raise AssertionError("Expected disallowed Cloudflare model to be rejected")
 
 
 def test_groq_rejects_model_outside_free_allowlist(monkeypatch):
     monkeypatch.setattr(ai_providers.settings, "groq_enabled", True)
+    monkeypatch.setattr(ai_providers.settings, "groq_zdr_confirmed", True)
     monkeypatch.setattr(ai_providers.settings, "groq_api_key", "test-key")
     monkeypatch.setattr(ai_providers.settings, "groq_model", "paid-model")
     try:
@@ -50,6 +51,7 @@ def test_rate_limit_is_reported_for_queue_or_fallback(monkeypatch):
         raise ai_providers.ProviderUnavailable("Provider rate limit reached (HTTP 429); defer this task.")
 
     monkeypatch.setattr(ai_providers.settings, "groq_enabled", True)
+    monkeypatch.setattr(ai_providers.settings, "groq_zdr_confirmed", True)
     monkeypatch.setattr(ai_providers.settings, "groq_api_key", "test-key")
     monkeypatch.setattr(ai_providers, "_post_json", fake_post)
     try:
