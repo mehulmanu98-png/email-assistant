@@ -25,9 +25,6 @@ class Settings(BaseSettings):
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
     cloudflare_model: str = "@cf/zai-org/glm-4.7-flash"
-    openrouter_enabled: bool = False
-    openrouter_api_key: str = ""
-    openrouter_model: str = ""
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8080/api/oauth/gmail/callback"
