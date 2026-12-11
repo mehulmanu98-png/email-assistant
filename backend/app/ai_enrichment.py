@@ -11,6 +11,7 @@ from .config import settings
 from .models import EmailMessage, EmailAccount, ActivityLog
 from .providers import list_icloud_attachments, get_icloud_attachment
 from .gmail import list_gmail_attachments, get_gmail_attachment
+from .ai_providers import enabled_external_providers, generate_with_external_provider, ProviderUnavailable
 
 log = logging.getLogger("email-assistant-ai-enrichment")
 MAX_EMAIL_CHARS = 18000
@@ -69,6 +70,34 @@ def _gemini_text(prompt: str) -> str:
     return "\n".join(parts).strip()
 
 
+def _generate_text(prompt: str) -> tuple[str, str]:
+    """Try configured free providers in order; never select paid models or silently bill."""
+    failures = []
+    if settings.gemini_api_key and settings.gemini_background_summaries_enabled:
+        try:
+            result = _gemini_text(prompt)
+            if result:
+                return result, "gemini"
+            failures.append("gemini: empty response")
+        except Exception as exc:
+            failures.append(f"gemini: {type(exc).__name__}")
+            log.warning("Gemini unavailable for this task (%s); trying next enabled free provider.", type(exc).__name__)
+
+    for provider in ("groq", "cloudflare"):
+        if provider not in enabled_external_providers():
+            continue
+        try:
+            result = generate_with_external_provider(provider, prompt)
+            return result, provider
+        except (ProviderUnavailable, httpx.TimeoutException, httpx.NetworkError) as exc:
+            failures.append(f"{provider}: {type(exc).__name__}")
+            log.warning("%s unavailable for this task (%s); trying next enabled free provider.", provider, type(exc).__name__)
+
+    raise RuntimeError("No configured free AI provider could process this email. " + "; ".join(failures))
+
+
+
+
 def _attachment_text(db, account: EmailAccount, message: EmailMessage) -> tuple[str, list[str]]:
     if not message.has_attachments:
         return "", []
@@ -118,10 +147,10 @@ def _attachment_text(db, account: EmailAccount, message: EmailMessage) -> tuple[
 
 def enrich_synced_messages(db, account: EmailAccount, batch_size: int = 20) -> dict:
     """Create missing email and attachment summaries after mailbox sync; never sends or modifies mail."""
-    if not settings.gemini_api_key:
-        return {"processed": 0, "failed": 0, "skipped": "Gemini API key is not configured"}
-    if not settings.gemini_background_summaries_enabled:
-        return {"processed": 0, "failed": 0, "skipped": "Background summaries are disabled"}
+    has_gemini = bool(settings.gemini_api_key and settings.gemini_background_summaries_enabled)
+    has_external = bool(enabled_external_providers())
+    if not has_gemini and not has_external:
+        return {"processed": 0, "failed": 0, "skipped": "No free AI provider is enabled and configured"}
     rows = db.scalars(
         select(EmailMessage)
         .where(
@@ -155,9 +184,8 @@ def enrich_synced_messages(db, account: EmailAccount, batch_size: int = 20) -> d
                 f"Subject: {row.subject}\nEmail body:\n{(row.body_text or '')[:MAX_EMAIL_CHARS]}\n\n"
                 f"Attachment text:\n{attachment_content[:MAX_ATTACHMENT_CHARS * MAX_ATTACHMENTS_PER_EMAIL]}"
             )
-            result = _gemini_text(prompt)
-            if not result:
-                raise RuntimeError("Gemini returned an empty summary")
+            result, provider_used = _generate_text(prompt)
+            log.info("Generated email summary using provider=%s for message_id=%s", provider_used, row.id)
             if not row.current_summary:
                 row.current_summary = result
             if row.has_attachments and not row.attachment_summary:
