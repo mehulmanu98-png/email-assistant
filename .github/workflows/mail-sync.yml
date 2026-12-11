@@ -40,7 +40,7 @@ jobs:
       GEMINI_BACKGROUND_SUMMARIES_ENABLED: "true"
       GEMINI_MODEL: gemini-3.8-flash
       GROQ_ENABLED: "true"
-      GROQ_ZDR_CONFIRMED: "false"
+      GROQ_ZDR_CONFIRMED: "true"
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       GROQ_MODEL: openai/gpt-oss-20b
       CLOUDFLARE_AI_ENABLED: "true"
