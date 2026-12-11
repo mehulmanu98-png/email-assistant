@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "backend/scripts/ai_provider_smoke_test.py"
+      - "backend/app/ai_providers.py"
       - ".github/workflows/ai-provider-smoke.yml"
 
 permissions:
