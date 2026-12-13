@@ -1,4 +1,7 @@
-"""One-off provider smoke test using synthetic text only; never reads mailbox data."""
+"""One-off provider smoke test using synthetic text only; never reads mailbox data.
+
+This check is intentionally separate from pytest and never accesses mailbox content.
+"""
 import sys
 
 from app.ai_providers import generate_with_external_provider
