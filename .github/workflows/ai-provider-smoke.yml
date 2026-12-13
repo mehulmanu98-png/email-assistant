@@ -5,7 +5,7 @@ on:
     branches:
       - main
     paths:
-      - "backend/scripts/ai_provider_smoke_test.py"
+      - "backend/scripts/provider_connectivity_smoke.py"
       - "backend/app/ai_providers.py"
       - ".github/workflows/ai-provider-smoke.yml"
 
@@ -35,4 +35,4 @@ jobs:
       - name: Install backend dependencies
         run: pip install -r requirements.txt
       - name: Test providers with synthetic text only
-        run: PYTHONPATH="$PWD" python scripts/ai_provider_smoke_test.py
+        run: PYTHONPATH="$PWD" python scripts/provider_connectivity_smoke.py
