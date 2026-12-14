@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base
 from app.main import record_email_open, list_read_receipts
-from app.models import EmailOpenTracking, User, EmailAccount, OutboundDraft
+from app.models import EmailOpenTracking, User, EmailAccount, EmailMessage, OutboundDraft, ReplyDraft
 
 
 def make_db():
@@ -133,10 +133,32 @@ def test_read_receipts_are_scoped_to_authenticated_user():
     db.add(draft)
     db.commit()
     db.refresh(draft)
+    source = EmailMessage(
+        user_id=user.id, account_id=account.id, provider_message_id="source-message-1",
+        thread_key="thread-1", sender="Sender <sender@example.com>",
+        recipients=user.email, subject="Original subject",
+    )
+    db.add(source)
+    db.commit()
+    db.refresh(source)
+    reply = ReplyDraft(
+        user_id=user.id, message_id=source.id, to_json=["sender@example.com"],
+        subject="Re: Original subject", body="A separate reply", status="sent",
+        provider_sent_id="provider-reply-1", sent_at=sent_at,
+    )
+    db.add(reply)
+    db.commit()
+    db.refresh(reply)
     own = EmailOpenTracking(
         user_id=user.id, draft_kind="outbound", draft_id=draft.id,
         provider_message_id="provider-message-1",
         token_hash=hashlib.sha256(b"own-token").hexdigest(), enabled=True,
+        detected_count=1,
+    )
+    own_reply = EmailOpenTracking(
+        user_id=user.id, draft_kind="reply", draft_id=reply.id,
+        provider_message_id="provider-reply-1",
+        token_hash=hashlib.sha256(b"reply-token").hexdigest(), enabled=True,
         detected_count=1,
     )
     foreign = EmailOpenTracking(
@@ -144,12 +166,13 @@ def test_read_receipts_are_scoped_to_authenticated_user():
         token_hash=hashlib.sha256(b"foreign-token").hexdigest(), enabled=True,
         detected_count=1,
     )
-    db.add_all([own, foreign])
+    db.add_all([own, own_reply, foreign])
     db.commit()
     db.refresh(own)
     db.refresh(foreign)
     db.add_all([
         EmailOpenEvent(user_id=user.id, tracking_id=own.id),
+        EmailOpenEvent(user_id=user.id, tracking_id=own_reply.id),
         EmailOpenEvent(user_id=other.id, tracking_id=foreign.id),
     ])
     db.commit()
@@ -163,10 +186,13 @@ def test_read_receipts_are_scoped_to_authenticated_user():
     db.commit()
 
     receipts = list_read_receipts(user, db)
-    assert len(receipts) == 1
-    assert receipts[0]["tracking_id"] == own.id
-    assert receipts[0]["sent_at"].replace(tzinfo=timezone.utc) == sent_at
-    assert receipts[0]["recipient"] == "recipient@example.com"
-    assert len(receipts[0]["open_events"]) == 1
+    assert len(receipts) == 2
+    by_kind = {item["kind"]: item for item in receipts}
+    assert by_kind["outbound"]["tracking_id"] == own.id
+    assert by_kind["reply"]["tracking_id"] == own_reply.id
+    assert by_kind["outbound"]["sent_at"].replace(tzinfo=timezone.utc) == sent_at
+    assert by_kind["outbound"]["recipient"] == "recipient@example.com"
+    assert len(by_kind["outbound"]["open_events"]) == 1
+    assert len(by_kind["reply"]["open_events"]) == 1
     db.close()
     engine.dispose()
