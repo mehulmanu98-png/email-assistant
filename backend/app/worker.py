@@ -209,7 +209,7 @@ def run_send_once() -> bool:
         tracking_token = secrets.token_urlsafe(32)
         tracking = EmailOpenTracking(
             user_id=draft.user_id, draft_kind=tracking_kind, draft_id=draft.id,
-            token_hash=hashlib.sha256(tracking_token.encode()).hexdigest(), enabled=True,
+            token_hash=hashlib.sha256(tracking_token.encode()).hexdigest(), enabled=False,
         )
         db.add(tracking)
         db.commit()
@@ -261,6 +261,8 @@ def run_send_once() -> bool:
                     )
                 else:
                     raise RuntimeError("Unsupported provider.")
+            if not provider_id or not str(provider_id).strip():
+                raise RuntimeError("Provider did not return a message ID; tracking cannot be associated safely.")
         except Exception as exc:
             draft.status = "send_uncertain"
             db.commit()
@@ -268,8 +270,14 @@ def run_send_once() -> bool:
                         draft.id, type(exc).__name__)
             return True
 
+        # A tracking token is activated only after the provider returns a message ID.
+        # This prevents a queued/failed/ambiguous send from appearing as a confirmed sent receipt.
+        sent_at = datetime.now(timezone.utc)
         draft.status = "sent"
         draft.provider_sent_id = provider_id
+        draft.sent_at = sent_at
+        tracking.provider_message_id = provider_id
+        tracking.enabled = True
         db.commit()
         log.info("Approved send draft %s was accepted by its provider.", draft.id)
         return True

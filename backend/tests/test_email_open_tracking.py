@@ -1,12 +1,13 @@
 import hashlib
+from datetime import timezone
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.main import record_email_open
-from app.models import EmailOpenTracking, User
+from app.main import record_email_open, list_read_receipts
+from app.models import EmailOpenTracking, User, EmailAccount, EmailMessage, OutboundDraft, ReplyDraft
 
 
 def make_db():
@@ -77,5 +78,121 @@ def test_invalid_or_disabled_tracking_token_does_not_increment():
     db.refresh(row)
     assert row.detected_count == 0
     assert row.first_detected_at is None
+    db.close()
+    engine.dispose()
+
+
+def test_each_valid_pixel_request_is_persisted_as_its_own_event():
+    from app.models import EmailOpenEvent
+
+    engine, db, user = make_db()
+    token = "event-test-token-with-sufficient-entropy"
+    row = EmailOpenTracking(
+        user_id=user.id, draft_kind="reply", draft_id=23,
+        token_hash=hashlib.sha256(token.encode()).hexdigest(), enabled=True,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    record_email_open(row.id, token, db)
+    record_email_open(row.id, token, db)
+    events = db.scalars(
+        select(EmailOpenEvent).where(
+            EmailOpenEvent.user_id == user.id,
+            EmailOpenEvent.tracking_id == row.id,
+        ).order_by(EmailOpenEvent.detected_at.asc(), EmailOpenEvent.id.asc())
+    ).all()
+    db.refresh(row)
+    assert row.detected_count == 2
+    assert len(events) == 2
+    assert events[0].detected_at <= events[1].detected_at
+    assert all(event.user_id == user.id for event in events)
+    db.close()
+    engine.dispose()
+
+
+def test_read_receipts_are_scoped_to_authenticated_user():
+    from app.models import EmailOpenEvent
+
+    engine, db, user = make_db()
+    other = User(email="other-tracking-test@example.com", password_hash="test")
+    db.add(other)
+    db.commit()
+    db.refresh(other)
+    account = EmailAccount(user_id=user.id, provider="icloud", email="tracking-test@example.com")
+    db.add(account)
+    db.commit()
+    db.refresh(account)
+    sent_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+    draft = OutboundDraft(
+        user_id=user.id, account_id=account.id, to_json=["recipient@example.com"],
+        subject="Tracked test", body="Test body", status="sent",
+        provider_sent_id="provider-message-1", sent_at=sent_at,
+    )
+    db.add(draft)
+    db.commit()
+    db.refresh(draft)
+    source = EmailMessage(
+        user_id=user.id, account_id=account.id, provider_message_id="source-message-1",
+        thread_key="thread-1", sender="Sender <sender@example.com>",
+        recipients=user.email, subject="Original subject",
+    )
+    db.add(source)
+    db.commit()
+    db.refresh(source)
+    reply = ReplyDraft(
+        user_id=user.id, message_id=source.id, to_json=["sender@example.com"],
+        subject="Re: Original subject", body="A separate reply", status="sent",
+        provider_sent_id="provider-reply-1", sent_at=sent_at,
+    )
+    db.add(reply)
+    db.commit()
+    db.refresh(reply)
+    own = EmailOpenTracking(
+        user_id=user.id, draft_kind="outbound", draft_id=draft.id,
+        provider_message_id="provider-message-1",
+        token_hash=hashlib.sha256(b"own-token").hexdigest(), enabled=True,
+        detected_count=1,
+    )
+    own_reply = EmailOpenTracking(
+        user_id=user.id, draft_kind="reply", draft_id=reply.id,
+        provider_message_id="provider-reply-1",
+        token_hash=hashlib.sha256(b"reply-token").hexdigest(), enabled=True,
+        detected_count=1,
+    )
+    foreign = EmailOpenTracking(
+        user_id=other.id, draft_kind="reply", draft_id=2,
+        token_hash=hashlib.sha256(b"foreign-token").hexdigest(), enabled=True,
+        detected_count=1,
+    )
+    db.add_all([own, own_reply, foreign])
+    db.commit()
+    db.refresh(own)
+    db.refresh(foreign)
+    db.add_all([
+        EmailOpenEvent(user_id=user.id, tracking_id=own.id),
+        EmailOpenEvent(user_id=user.id, tracking_id=own_reply.id),
+        EmailOpenEvent(user_id=other.id, tracking_id=foreign.id),
+    ])
+    db.commit()
+
+    # An orphaned historical row must not be presented as a sent message.
+    orphan = EmailOpenTracking(
+        user_id=user.id, draft_kind="outbound", draft_id=0,
+        token_hash=hashlib.sha256(b"orphan-token").hexdigest(), enabled=False,
+    )
+    db.add(orphan)
+    db.commit()
+
+    receipts = list_read_receipts(user, db)
+    assert len(receipts) == 2
+    by_kind = {item["kind"]: item for item in receipts}
+    assert by_kind["outbound"]["tracking_id"] == own.id
+    assert by_kind["reply"]["tracking_id"] == own_reply.id
+    assert by_kind["outbound"]["sent_at"].replace(tzinfo=timezone.utc) == sent_at
+    assert by_kind["outbound"]["recipient"] == "recipient@example.com"
+    assert len(by_kind["outbound"]["open_events"]) == 1
+    assert len(by_kind["reply"]["open_events"]) == 1
     db.close()
     engine.dispose()

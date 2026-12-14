@@ -24,7 +24,7 @@ from .db import get_db, init_db, SessionLocal
 from .models import (
     User, EmailAccount, EmailMessage, EmailActionJob, ReplyDraft, ForwardDraft, OutboundDraft, FollowUp, AITask,
     AIConversation, SyncJob, OAuthState, BlockedSender, UserSettings, LoginThrottle, AppleDevice,
-    AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, EmailOpenTracking, ExternalSentMessage, utcnow
+    AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, EmailOpenTracking, EmailOpenEvent, ExternalSentMessage, utcnow
 )
 from .security import (
     hash_password, verify_password, create_access_token, current_user,
@@ -133,21 +133,25 @@ _OPEN_PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f9040100000
 def record_email_open(tracking_id: int, token: str, db: Session = Depends(get_db)):
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     now = utcnow()
-    # Atomic increment prevents concurrent image fetches from overwriting one another.
-    db.execute(
-        update(EmailOpenTracking)
-        .where(
-            EmailOpenTracking.id == tracking_id,
-            EmailOpenTracking.token_hash == token_hash,
-            EmailOpenTracking.enabled.is_(True),
+    # Resolve the token and append an event in the same transaction as the
+    # aggregate update. Invalid/disabled tokens remain silent and create no event.
+    tracking = db.scalar(select(EmailOpenTracking).where(
+        EmailOpenTracking.id == tracking_id,
+        EmailOpenTracking.token_hash == token_hash,
+        EmailOpenTracking.enabled.is_(True),
+    ))
+    if tracking:
+        db.add(EmailOpenEvent(tracking_id=tracking.id, user_id=tracking.user_id, detected_at=now))
+        db.execute(
+            update(EmailOpenTracking)
+            .where(EmailOpenTracking.id == tracking.id)
+            .values(
+                detected_count=EmailOpenTracking.detected_count + 1,
+                first_detected_at=func.coalesce(EmailOpenTracking.first_detected_at, now),
+                last_detected_at=now,
+            )
         )
-        .values(
-            detected_count=EmailOpenTracking.detected_count + 1,
-            first_detected_at=func.coalesce(EmailOpenTracking.first_detected_at, now),
-            last_detected_at=now,
-        )
-    )
-    db.commit()
+        db.commit()
     return Response(content=_OPEN_PIXEL, media_type="image/gif", headers={"Cache-Control":"no-store, no-cache, must-revalidate, max-age=0","Pragma":"no-cache","Expires":"0","X-Content-Type-Options":"nosniff"})
 
 @app.post("/api/activity")
@@ -1331,15 +1335,77 @@ def outbound_draft_out(draft: OutboundDraft, account: EmailAccount | None = None
     }
 
 
+@app.get("/api/read-receipts")
+def list_read_receipts(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Authenticated, user-scoped receipts for provider-confirmed messages only."""
+    rows = db.scalars(select(EmailOpenTracking).where(
+        EmailOpenTracking.user_id == user.id
+    ).order_by(desc(EmailOpenTracking.created_at), desc(EmailOpenTracking.id))).all()
+    if not rows:
+        return []
+
+    reply_ids = [row.draft_id for row in rows if row.draft_kind == "reply" and row.draft_id > 0]
+    outbound_ids = [row.draft_id for row in rows if row.draft_kind == "outbound" and row.draft_id > 0]
+    forward_ids = [row.draft_id for row in rows if row.draft_kind == "forward" and row.draft_id > 0]
+    drafts = {}
+    if reply_ids:
+        drafts.update({("reply", item.id): item for item in db.scalars(select(ReplyDraft).where(
+            ReplyDraft.user_id == user.id, ReplyDraft.id.in_(set(reply_ids))
+        )).all()})
+    if outbound_ids:
+        drafts.update({("outbound", item.id): item for item in db.scalars(select(OutboundDraft).where(
+            OutboundDraft.user_id == user.id, OutboundDraft.id.in_(set(outbound_ids))
+        )).all()})
+    if forward_ids:
+        drafts.update({("forward", item.id): item for item in db.scalars(select(ForwardDraft).where(
+            ForwardDraft.user_id == user.id, ForwardDraft.id.in_(set(forward_ids))
+        )).all()})
+
+    tracking_ids = [row.id for row in rows]
+    event_rows = db.scalars(select(EmailOpenEvent).where(
+        EmailOpenEvent.user_id == user.id,
+        EmailOpenEvent.tracking_id.in_(tracking_ids),
+    ).order_by(EmailOpenEvent.detected_at.asc(), EmailOpenEvent.id.asc())).all()
+    events_by_tracking = {}
+    for event in event_rows:
+        events_by_tracking.setdefault(event.tracking_id, []).append(event)
+
+    output = []
+    for row in rows:
+        draft = drafts.get((row.draft_kind, row.draft_id))
+        # Never present orphaned, unsent or ambiguous records as sent messages.
+        # The provider message ID must match the exact draft that received the pixel.
+        if (not draft or draft.status != "sent" or not draft.provider_sent_id
+                or not row.provider_message_id or row.provider_message_id != draft.provider_sent_id):
+            continue
+        output.append({
+            "tracking_id": row.id,
+            "kind": row.draft_kind,
+            "draft_id": row.draft_id,
+            "recipient": ", ".join((draft.to_json or [])),
+            "subject": draft.subject,
+            "status": draft.status,
+            "sent_at": draft.sent_at,
+            "tracking_enabled": bool(row.enabled and row.provider_message_id == draft.provider_sent_id),
+            "detected_open_count": row.detected_count or 0,
+            "first_detected_at": row.first_detected_at,
+            "last_detected_at": row.last_detected_at,
+            "open_events": [{"id": event.id, "detected_at": event.detected_at}
+                             for event in events_by_tracking.get(row.id, [])],
+            "interpretation": "Image-load detections are estimates, not proof of human reading. Security scanners, image proxies, blocked images and Apple Mail Privacy Protection can affect results.",
+        })
+    return output
+
+
 @app.get("/api/sent")
 def list_sent_items(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Return all outgoing messages, including replies and forwards, in one Sent view."""
     visible_statuses = ["queued", "sending", "sent", "send_uncertain", "failed"]
     output = []
 
-    def open_tracking(kind: str, draft_id: int):
+    def open_tracking(kind: str, draft_id: int, provider_sent_id: str | None):
         item = db.scalar(select(EmailOpenTracking).where(EmailOpenTracking.user_id == user.id, EmailOpenTracking.draft_kind == kind, EmailOpenTracking.draft_id == draft_id))
-        if not item:
+        if not item or not provider_sent_id or item.provider_message_id != provider_sent_id:
             return {"tracking_enabled": False, "detected_open_count": 0, "first_detected_at": None, "last_detected_at": None}
         return {"tracking_enabled": item.enabled, "detected_open_count": item.detected_count or 0, "first_detected_at": item.first_detected_at, "last_detected_at": item.last_detected_at}
 
@@ -1359,7 +1425,7 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.updated_at, "updated_at": draft.updated_at,
-            **open_tracking("reply", draft.id),
+            "sent_at": draft.sent_at, **open_tracking("reply", draft.id, draft.provider_sent_id),
         })
 
     forwards = db.scalars(select(ForwardDraft).where(
@@ -1377,7 +1443,7 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.updated_at, "updated_at": draft.updated_at,
-            **open_tracking("forward", draft.id),
+            "sent_at": draft.sent_at, **open_tracking("forward", draft.id, draft.provider_sent_id),
         })
 
     outbound = db.scalars(select(OutboundDraft).where(
@@ -1394,7 +1460,7 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.created_at, "updated_at": draft.updated_at,
-            **open_tracking("outbound", draft.id),
+            "sent_at": draft.sent_at, **open_tracking("outbound", draft.id, draft.provider_sent_id),
         })
 
     known_provider_ids = {item.get("provider_sent_id") for item in output if item.get("provider_sent_id")}
@@ -1571,6 +1637,8 @@ def draft_out(draft: ReplyDraft, account: EmailAccount | None = None):
         "id": draft.id, "message_id": draft.message_id,
         "to": draft.to_json, "cc": draft.cc_json, "bcc": draft.bcc_json,
         "subject": draft.subject, "body": draft.body, "status": draft.status,
+        "created_at": draft.created_at or draft.updated_at,
+        "expires_at": _as_utc(draft.created_at or draft.updated_at) + timedelta(days=30),
         "updated_at": draft.updated_at, "from_account": account.email if account else None
     }
 
@@ -1584,7 +1652,15 @@ def create_draft(message_id: int, user: User = Depends(current_user), db: Sessio
     account = db.get(EmailAccount, source.account_id)
     draft = db.scalar(select(ReplyDraft).where(
         ReplyDraft.message_id == message_id, ReplyDraft.user_id == user.id
-    ))
+    ).with_for_update())
+    if draft and draft.status == "draft":
+        # Expiry is measured from initial creation, never from later edits.
+        created_at = _as_utc(draft.created_at or draft.updated_at)
+        if created_at <= utcnow() - timedelta(days=30):
+            # Narrowly delete only this user's expired, unsent reply draft.
+            db.delete(draft)
+            db.flush()
+            draft = None
     if not draft:
         sender = _email_address(source.sender)
         to_values = [sender] if sender else []
