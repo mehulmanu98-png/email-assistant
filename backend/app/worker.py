@@ -261,6 +261,8 @@ def run_send_once() -> bool:
                     )
                 else:
                     raise RuntimeError("Unsupported provider.")
+            if not provider_id or not str(provider_id).strip():
+                raise RuntimeError("Provider did not return a message ID; tracking cannot be associated safely.")
         except Exception as exc:
             draft.status = "send_uncertain"
             db.commit()
