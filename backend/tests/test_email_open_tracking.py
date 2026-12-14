@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.main import record_email_open
+from app.main import record_email_open, list_read_receipts
 from app.models import EmailOpenTracking, User
 
 
@@ -107,5 +107,41 @@ def test_each_valid_pixel_request_is_persisted_as_its_own_event():
     assert len(events) == 2
     assert events[0].detected_at <= events[1].detected_at
     assert all(event.user_id == user.id for event in events)
+    db.close()
+    engine.dispose()
+
+
+def test_read_receipts_are_scoped_to_authenticated_user():
+    from app.models import EmailOpenEvent
+
+    engine, db, user = make_db()
+    other = User(email="other-tracking-test@example.com", password_hash="test")
+    db.add(other)
+    db.commit()
+    db.refresh(other)
+    own = EmailOpenTracking(
+        user_id=user.id, draft_kind="outbound", draft_id=1,
+        token_hash=hashlib.sha256(b"own-token").hexdigest(), enabled=True,
+        detected_count=1,
+    )
+    foreign = EmailOpenTracking(
+        user_id=other.id, draft_kind="reply", draft_id=2,
+        token_hash=hashlib.sha256(b"foreign-token").hexdigest(), enabled=True,
+        detected_count=1,
+    )
+    db.add_all([own, foreign])
+    db.commit()
+    db.refresh(own)
+    db.refresh(foreign)
+    db.add_all([
+        EmailOpenEvent(user_id=user.id, tracking_id=own.id),
+        EmailOpenEvent(user_id=other.id, tracking_id=foreign.id),
+    ])
+    db.commit()
+
+    receipts = list_read_receipts(user, db)
+    assert len(receipts) == 1
+    assert receipts[0]["tracking_id"] == own.id
+    assert len(receipts[0]["open_events"]) == 1
     db.close()
     engine.dispose()
