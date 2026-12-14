@@ -92,7 +92,7 @@ export default function App(){
   }
   try{const full=await api.message(m.id);setMessages(rows=>rows.map(x=>x.id===m.id?{...x,is_read:true}:x));setSelected({...full,is_read:true,thread_count:m.thread_count||1,thread_ids:m.thread_ids||[m.id]});setDraft(null);setEmailAiHistory([]);setEmailAiResponse("");setEmailAiPrompt("");setForwardDraft(null);return true}catch(err){setNotice(String(err));return false}
  };
- const prepareReplyFor=async(m:any)=>{if(!await openMessage(m))return;try{setForwardDraft(null);setDraft(await api.createDraft(m.id));setEmailAiHistory([]);setEmailAiResponse("");setEmailAiPrompt("");setNotice("Reply workspace opened. Use the AI writing assistant to draft, rephrase or proofread your message.")}catch(err){setNotice(err instanceof Error?err.message:String(err))}};
+ const prepareReplyFor=async(m:any)=>{if(!await openMessage(m))return;setEmailAiHistory([]);setEmailAiResponse("");setEmailAiPrompt("");try{await prepareReplyDraftFor(m.id)}catch(err){setNotice(err instanceof Error?err.message:String(err))}};
  const watchEmailAction=async(_actionId:number,_label:string)=>{};
  const setMessageReadState=async(m:any,is_read:boolean)=>{setMessages(rows=>rows.map(x=>x.id===m.id?{...x,is_read}:x));setSelected((current:any)=>current?.id===m.id?{...current,is_read}:current);try{await api.setReadState(m.id,is_read)}catch(err){setNotice("The email remains "+(is_read?"read":"unread")+" in Email Assistant. Its iCloud update is pending and will be retried.")}};
  const deleteMessageFromCard=async(m:any)=>{if(!window.confirm("Move this email to the source account’s Trash?"))return;const previous=messages;setMessages(rows=>rows.filter(x=>x.id!==m.id));if(selected?.id===m.id)setSelected(null);setNotice("Removed from dashboard · moving to provider Trash in background…");try{const result=await api.trash(m.id);setNotice("Removed from dashboard · provider Trash sync queued.");if(result.action_id)void watchEmailAction(result.action_id,"Email deletion")}catch(err){setMessages(previous);setNotice("Could not queue provider deletion; email restored in dashboard: "+(err instanceof Error?err.message:String(err)))}};
@@ -120,7 +120,31 @@ export default function App(){
  const saveNewFollowup=async(e:FormEvent)=>{e.preventDefault();if(!addingFollowup)return;const {due_local,message_id,...data}=addingFollowup;try{await api.createFollowup({...data,due_at:due_local?new Date(due_local).toISOString():null,message_id:message_id?Number(message_id):null});setAddingFollowup(null);setNotice(message_id?"Follow-up saved and linked to the source email.":"Follow-up saved.");await refresh()}catch(err){setNotice(err instanceof Error?err.message:String(err))}};
  const saveFollowupEdit=async(e:FormEvent)=>{e.preventDefault();if(!editingFollowup)return;try{const {id,due_local,...data}=editingFollowup;data.due_at=due_local?new Date(due_local).toISOString():null;await api.updateFollowup(id,data);setEditingFollowup(null);setNotice("Follow-up updated.");await refresh()}catch(err){setNotice(err instanceof Error?err.message:String(err))}};
  const saveFollowupSnooze=async(e:FormEvent)=>{e.preventDefault();if(!snoozingFollowup||!snoozeUntil)return;const until=new Date(snoozeUntil);if(Number.isNaN(until.getTime())||until.getTime()<=Date.now()){setNotice("Choose a future date and time to snooze this follow-up.");return;}try{await api.snoozeFollowup(snoozingFollowup.id,until.toISOString());setSnoozingFollowup(null);setSnoozeUntil("");setNotice("Follow-up snoozed until "+until.toLocaleString()+".");await refresh()}catch(err){setNotice(err instanceof Error?err.message:String(err))}};
- const createDraft=async()=>{if(!selected)return;try{setForwardDraft(null);setDraft(await api.createDraft(selected.id));setNotice("Reply-all draft created and linked to the original account.")}catch(err){setNotice(String(err))}};
+ const prepareReplyDraftFor=async(messageId:number)=>{
+  setForwardDraft(null);
+  let next=await api.createDraft(messageId);
+  // Never overwrite an existing user-edited reply. Only generate into a new/empty draft.
+  if(aiReady && next.status==="draft" && !String(next.body||"").trim()){
+   setEmailAiBusy(true);
+   try{
+    const instruction="Draft a professional, natural reply to this email. Be concise, address the sender's actual questions or requests, and do not invent facts or commitments.";
+    const result=await api.emailAIAssist(messageId,{mode:"draft",instruction,draft_body:"",history:[]});
+    next=await api.saveDraft(next.id,{to:next.to||[],cc:next.cc||[],bcc:next.bcc||[],subject:next.subject,body:result.text});
+    setEmailAiHistory([{role:"user",content:instruction},{role:"assistant",content:result.text}]);
+    setEmailAiResponse(result.text);
+    setNotice("AI reply draft prepared and saved. Review and edit it before any sending; nothing has been sent.");
+   }catch(err){
+    setNotice("Reply draft opened, but AI could not populate it: "+(err instanceof Error?err.message:String(err)));
+   }finally{setEmailAiBusy(false)}
+  }else if(String(next.body||"").trim()){
+   setNotice("Your existing editable reply draft has been reopened without overwriting it.");
+  }else{
+   setNotice("Reply draft opened. Connect Gemini to generate a populated AI reply.");
+  }
+  setDraft(next);
+  return next;
+ };
+ const createDraft=async()=>{if(!selected)return;try{await prepareReplyDraftFor(selected.id)}catch(err){setNotice(String(err))}};
  const createForward=async()=>{if(!selected)return;try{setDraft(null);setForwardDraft(await api.createForwardDraft(selected.id));setNotice("Forward draft created. The From account is locked to the original receiving account.")}catch(err){setNotice(String(err))}};
  const openAppleCommand=(kind:"note"|"reminder")=>{if(!selected)return;setAppleCommandKind(kind);setAppleCommandTitle(kind==="note"?"Email: "+(selected.subject||"Untitled"):"Follow up: "+(selected.subject||"Email"));setAppleCommandBody(kind==="note"?("From: "+selected.sender+"\nSubject: "+selected.subject+"\nReceived: "+(selected.received_at||"")+"\n\n"+(selected.body_text||"")):"");setAppleCommandDue("");setAppleCommandDeviceId("");setShowAppleCommand(true)};
  const queueAppleCommand=async(e:FormEvent)=>{e.preventDefault();if(!appleCommandTitle.trim())return;if(appleCommandKind==="reminder"&&!appleCommandDue){setNotice("Choose a due date and time for the Reminder.");return;}setAppleBusy(true);try{const result=await api.queueAppleCommand({command_type:appleCommandKind,title:appleCommandTitle,body:appleCommandBody,due_at:appleCommandKind==="reminder"?appleCommandDue:null,timezone:"Asia/Kolkata",message_id:selected?.id??null,device_id:appleCommandDeviceId?Number(appleCommandDeviceId):null,idempotency_key:crypto.randomUUID()});setShowAppleCommand(false);setNotice((appleCommandKind==="note"?"Note":"Reminder")+" queued. Status: Pending on Device. It has not been created in Apple until your Shortcut confirms success.");await refresh()}catch(err){setNotice(err instanceof Error?err.message:String(err))}finally{setAppleBusy(false)}};
