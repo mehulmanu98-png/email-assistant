@@ -1637,6 +1637,8 @@ def draft_out(draft: ReplyDraft, account: EmailAccount | None = None):
         "id": draft.id, "message_id": draft.message_id,
         "to": draft.to_json, "cc": draft.cc_json, "bcc": draft.bcc_json,
         "subject": draft.subject, "body": draft.body, "status": draft.status,
+        "created_at": draft.created_at,
+        "expires_at": _as_utc(draft.created_at) + timedelta(days=30),
         "updated_at": draft.updated_at, "from_account": account.email if account else None
     }
 
@@ -1650,7 +1652,15 @@ def create_draft(message_id: int, user: User = Depends(current_user), db: Sessio
     account = db.get(EmailAccount, source.account_id)
     draft = db.scalar(select(ReplyDraft).where(
         ReplyDraft.message_id == message_id, ReplyDraft.user_id == user.id
-    ))
+    ).with_for_update())
+    if draft and draft.status == "draft":
+        # Expiry is measured from initial creation, never from later edits.
+        created_at = _as_utc(draft.created_at or draft.updated_at)
+        if created_at <= utcnow() - timedelta(days=30):
+            # Narrowly delete only this user's expired, unsent reply draft.
+            db.delete(draft)
+            db.flush()
+            draft = None
     if not draft:
         sender = _email_address(source.sender)
         to_values = [sender] if sender else []
