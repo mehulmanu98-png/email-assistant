@@ -44,6 +44,7 @@ def test_tracking_activates_only_after_provider_returns_message_id(monkeypatch):
     monkeypatch.setattr(worker, "send_icloud", lambda *args, **kwargs: "provider-message-accepted")
 
     assert worker.run_send_once() is True
+    db.expire_all()
 
     saved = db.get(OutboundDraft, draft.id)
     tracking = db.scalar(select(EmailOpenTracking).where(
@@ -70,6 +71,7 @@ def test_ambiguous_provider_result_keeps_tracking_disabled(monkeypatch):
     monkeypatch.setattr(worker, "send_icloud", ambiguous_send)
 
     assert worker.run_send_once() is True
+    db.expire_all()
 
     saved = db.get(OutboundDraft, draft.id)
     tracking = db.scalar(select(EmailOpenTracking).where(
