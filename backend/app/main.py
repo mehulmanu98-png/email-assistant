@@ -105,17 +105,19 @@ def startup():
             db.commit()
     finally:
         db.close()
-    # Resume durable provider actions left queued by a prior process restart.
+    # Recover actions interrupted by a process restart and let one dispatcher
+    # atomically claim due jobs. This avoids duplicate provider calls at startup.
     recovery_db = SessionLocal()
     try:
-        pending_ids = recovery_db.scalars(
-            select(EmailActionJob.id).where(EmailActionJob.status.in_(["queued", "running"]))
-        ).all()
+        recovery_db.execute(
+            update(EmailActionJob)
+            .where(EmailActionJob.status.in_(["queued", "running"]))
+            .values(status="queued", next_attempt_at=utcnow())
+        )
+        recovery_db.commit()
     finally:
         recovery_db.close()
     import threading
-    for pending_id in pending_ids:
-        threading.Thread(target=_run_email_action_job, args=(pending_id,), daemon=True).start()
     # Keep durable retries moving while the service stays online. A process
     # restart is not required for queued provider actions to be retried.
     threading.Thread(
