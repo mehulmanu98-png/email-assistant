@@ -52,7 +52,10 @@ def init_db():
     Base.metadata.create_all(bind=engine)
     _add_missing_columns("users", {"auth_version": "INTEGER NOT NULL DEFAULT 0"})
     timestamp_type = "TIMESTAMP WITH TIME ZONE" if DATABASE_URL.get_backend_name() == "postgresql" else "DATETIME"
-    _add_missing_columns("reply_drafts", {"provider_sent_id": "VARCHAR(500)", "sent_at": timestamp_type, "created_at": timestamp_type + " NOT NULL DEFAULT CURRENT_TIMESTAMP"})
+    _add_missing_columns("reply_drafts", {"provider_sent_id": "VARCHAR(500)", "sent_at": timestamp_type, "created_at": timestamp_type})
+    # Backfill legacy rows from their last known update without deleting or rewriting draft content.
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE reply_drafts SET created_at = COALESCE(created_at, updated_at) WHERE created_at IS NULL"))
     _add_missing_columns("forward_drafts", {"sent_at": timestamp_type})
     _add_missing_columns("outbound_drafts", {"sent_at": timestamp_type})
     _add_missing_columns("email_open_tracking", {"provider_message_id": "VARCHAR(500)"})
