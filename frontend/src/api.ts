@@ -17,6 +17,7 @@ export const api = {
   me: () => request<{id:number; email:string}>("/auth/me"),
   login: (email:string,password:string) => request<{email:string}>("/auth/login",{method:"POST",body:JSON.stringify({email,password})}),
   logout: () => request("/auth/logout",{method:"POST"}),
+  logoutAll: () => request<{ok:boolean;sessions_revoked:boolean}>("/auth/logout-all",{method:"POST"}),
   accounts: () => request<any[]>("/accounts"),
   settings: () => request<any>("/settings"),
   updateSettings: (data:any) => request<any>("/settings",{method:"PATCH",body:JSON.stringify(data)}),
