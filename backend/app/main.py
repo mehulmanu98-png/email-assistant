@@ -24,7 +24,7 @@ from .db import get_db, init_db, SessionLocal
 from .models import (
     User, EmailAccount, EmailMessage, EmailActionJob, ReplyDraft, ForwardDraft, OutboundDraft, FollowUp, AITask,
     AIConversation, SyncJob, OAuthState, BlockedSender, UserSettings, LoginThrottle, AppleDevice,
-    AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, EmailOpenTracking, ExternalSentMessage, utcnow
+    AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, EmailOpenTracking, EmailOpenEvent, ExternalSentMessage, utcnow
 )
 from .security import (
     hash_password, verify_password, create_access_token, current_user,
@@ -133,21 +133,25 @@ _OPEN_PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f9040100000
 def record_email_open(tracking_id: int, token: str, db: Session = Depends(get_db)):
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     now = utcnow()
-    # Atomic increment prevents concurrent image fetches from overwriting one another.
-    db.execute(
-        update(EmailOpenTracking)
-        .where(
-            EmailOpenTracking.id == tracking_id,
-            EmailOpenTracking.token_hash == token_hash,
-            EmailOpenTracking.enabled.is_(True),
+    # Resolve the token and append an event in the same transaction as the
+    # aggregate update. Invalid/disabled tokens remain silent and create no event.
+    tracking = db.scalar(select(EmailOpenTracking).where(
+        EmailOpenTracking.id == tracking_id,
+        EmailOpenTracking.token_hash == token_hash,
+        EmailOpenTracking.enabled.is_(True),
+    ))
+    if tracking:
+        db.add(EmailOpenEvent(tracking_id=tracking.id, user_id=tracking.user_id, detected_at=now))
+        db.execute(
+            update(EmailOpenTracking)
+            .where(EmailOpenTracking.id == tracking.id)
+            .values(
+                detected_count=EmailOpenTracking.detected_count + 1,
+                first_detected_at=func.coalesce(EmailOpenTracking.first_detected_at, now),
+                last_detected_at=now,
+            )
         )
-        .values(
-            detected_count=EmailOpenTracking.detected_count + 1,
-            first_detected_at=func.coalesce(EmailOpenTracking.first_detected_at, now),
-            last_detected_at=now,
-        )
-    )
-    db.commit()
+        db.commit()
     return Response(content=_OPEN_PIXEL, media_type="image/gif", headers={"Cache-Control":"no-store, no-cache, must-revalidate, max-age=0","Pragma":"no-cache","Expires":"0","X-Content-Type-Options":"nosniff"})
 
 @app.post("/api/activity")
@@ -1329,6 +1333,32 @@ def outbound_draft_out(draft: OutboundDraft, account: EmailAccount | None = None
         "updated_at": draft.updated_at,
         "from_account": account.email if account else None,
     }
+
+
+@app.get("/api/read-receipts")
+def list_read_receipts(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Authenticated, user-scoped tracking records with every recorded pixel request."""
+    rows = db.scalars(select(EmailOpenTracking).where(
+        EmailOpenTracking.user_id == user.id
+    ).order_by(desc(EmailOpenTracking.created_at)).limit(500)).all()
+    output = []
+    for row in rows:
+        events = db.scalars(select(EmailOpenEvent).where(
+            EmailOpenEvent.user_id == user.id,
+            EmailOpenEvent.tracking_id == row.id,
+        ).order_by(EmailOpenEvent.detected_at.asc(), EmailOpenEvent.id.asc())).all()
+        output.append({
+            "tracking_id": row.id,
+            "kind": row.draft_kind,
+            "draft_id": row.draft_id,
+            "tracking_enabled": row.enabled,
+            "detected_open_count": row.detected_count or 0,
+            "first_detected_at": row.first_detected_at,
+            "last_detected_at": row.last_detected_at,
+            "open_events": [{"id": event.id, "detected_at": event.detected_at} for event in events],
+            "interpretation": "Image-load detections are estimates, not proof of human reading. Security scanners, image proxies, blocked images and Apple Mail Privacy Protection can affect results.",
+        })
+    return output
 
 
 @app.get("/api/sent")
