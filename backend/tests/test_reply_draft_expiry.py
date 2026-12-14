@@ -62,7 +62,7 @@ def test_expired_unsent_reply_draft_is_replaced_on_prepare():
         ReplyDraft.message_id == message.id,
     )).all()
     assert len(remaining) == 1
-    assert remaining[0].created_at > datetime.now(timezone.utc) - timedelta(days=1)
+    assert remaining[0].created_at.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc) - timedelta(days=1)
     db.close()
     engine.dispose()
 
