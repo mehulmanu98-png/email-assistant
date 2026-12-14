@@ -11,7 +11,7 @@ from email.message import EmailMessage as MIMEEmailMessage
 from email.utils import make_msgid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from .models import EmailAccount, EmailMessage as StoredMessage
+from .models import EmailAccount, EmailMessage as StoredMessage, EmailActionJob
 from .security import get_fernet
 
 def decode_mime(value: str | None) -> str:
@@ -126,9 +126,29 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
                 StoredMessage.provider_message_id == message_id
             ))
             if existing:
-                # Provider flags are authoritative during sync. This keeps read
-                # state consistent when messages are read or unread in Apple Mail.
-                existing.is_read = is_read
+                # Email Assistant's last explicit read/unread choice is authoritative
+                # for the UI. Provider sync is asynchronous and must never revert it.
+                # Once iCloud reports the requested value, the pending action is reconciled.
+                latest_read_job = db.scalar(select(EmailActionJob).where(
+                    EmailActionJob.message_id == existing.id,
+                    EmailActionJob.action == "read",
+                    EmailActionJob.desired_read.is_not(None),
+                ).order_by(EmailActionJob.id.desc()).limit(1))
+                if latest_read_job and latest_read_job.status != "succeeded":
+                    desired_read = bool(latest_read_job.desired_read)
+                    existing.is_read = desired_read
+                    if is_read == desired_read:
+                        latest_read_job.status = "succeeded"
+                        latest_read_job.last_error = ""
+                    elif latest_read_job.status == "failed":
+                        # Keep the local state stable and make the provider write-back
+                        # eligible for retry on the next application start.
+                        latest_read_job.status = "queued"
+                        latest_read_job.next_attempt_at = datetime.now(timezone.utc)
+                else:
+                    # Once the provider write-back succeeded, later changes made
+                    # directly in Apple Mail can flow back into Email Assistant.
+                    existing.is_read = is_read
                 # Backfill the original HTML alternative for older messages.
                 if not existing.body_html:
                     existing.body_html = _html_body(parsed)
