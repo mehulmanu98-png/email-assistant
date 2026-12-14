@@ -1117,9 +1117,15 @@ def _run_email_action_job(job_id: int):
 
 
 def _queue_provider_read_state(background_tasks: BackgroundTasks, row: EmailMessage, db: Session, is_read: bool):
+    # Commit the user's desired state locally first. Provider I/O runs in a
+    # detached worker thread so an IMAP timeout or retry never delays the UI.
     row.is_read = is_read
     job = _enqueue_email_action(db, row, "read", is_read)
-    background_tasks.add_task(_run_email_action_job, job.id)
+    import threading
+    threading.Thread(
+        target=_run_email_action_job, args=(job.id,),
+        name=f"mail-read-sync-{job.id}", daemon=True
+    ).start()
     return {"is_read": is_read, "provider_sync": "queued", "action_id": job.id}
 
 

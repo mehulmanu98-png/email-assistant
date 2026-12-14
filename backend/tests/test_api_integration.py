@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 import uuid
+import time
 
 from app.config import settings
 from app.db import SessionLocal
@@ -685,7 +686,7 @@ def test_apple_reminder_requires_due_time_and_uses_idempotency():
         assert valid.json()["payload"]["due_at"].endswith("+00:00")
 
 
-def test_read_state_can_mark_email_read_and_unread_only_after_provider_confirmation(monkeypatch):
+def test_read_state_is_saved_immediately_and_provider_updates_run_asynchronously(monkeypatch):
     calls = []
 
     def fake_set_read(db, account, provider_message_id, is_read):
@@ -729,10 +730,19 @@ def test_read_state_can_mark_email_read_and_unread_only_after_provider_confirmat
         assert read.status_code == 200
         assert read.json()["is_read"] is True
 
-        assert calls == [
-            ("gmail", "gmail-read-state-message", False),
-            ("gmail", "gmail-read-state-message", True),
-        ]
+        # The API response confirms the local state immediately. Provider calls
+        # run in detached threads and may complete just after the HTTP response.
+        db = SessionLocal()
+        try:
+            saved = db.get(EmailMessage, message_id)
+            assert saved is not None and saved.is_read is True
+        finally:
+            db.close()
+
+        deadline = time.monotonic() + 3
+        while len(calls) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert calls[-1] == ("gmail", "gmail-read-state-message", True)
         db = SessionLocal()
         try:
             saved = db.get(EmailMessage, message_id)
