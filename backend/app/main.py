@@ -1347,10 +1347,21 @@ def list_read_receipts(user: User = Depends(current_user), db: Session = Depends
             EmailOpenEvent.user_id == user.id,
             EmailOpenEvent.tracking_id == row.id,
         ).order_by(EmailOpenEvent.detected_at.asc(), EmailOpenEvent.id.asc())).all()
+        draft = None
+        if row.draft_kind == "reply":
+            draft = db.scalar(select(ReplyDraft).where(ReplyDraft.id == row.draft_id, ReplyDraft.user_id == user.id))
+        elif row.draft_kind == "outbound":
+            draft = db.scalar(select(OutboundDraft).where(OutboundDraft.id == row.draft_id, OutboundDraft.user_id == user.id))
+        elif row.draft_kind == "forward":
+            draft = db.scalar(select(ForwardDraft).where(ForwardDraft.id == row.draft_id, ForwardDraft.user_id == user.id))
         output.append({
             "tracking_id": row.id,
             "kind": row.draft_kind,
             "draft_id": row.draft_id,
+            "recipient": ", ".join((draft.to_json or [])) if draft else None,
+            "subject": draft.subject if draft else None,
+            "status": draft.status if draft else "unavailable",
+            "sent_at": draft.updated_at if draft and draft.status == "sent" else None,
             "tracking_enabled": row.enabled,
             "detected_open_count": row.detected_count or 0,
             "first_detected_at": row.first_detected_at,
