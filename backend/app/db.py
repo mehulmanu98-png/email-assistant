@@ -50,6 +50,7 @@ def _add_missing_columns(table: str, definitions: dict[str, str]) -> None:
 def init_db():
     from . import models  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    _add_missing_columns("users", {"auth_version": "INTEGER NOT NULL DEFAULT 0"})
     _add_missing_columns("reply_drafts", {"provider_sent_id": "VARCHAR(500)"})
     _add_missing_columns("outbound_drafts", {"attachments_json": "JSONB" if DATABASE_URL.get_backend_name() == "postgresql" else "JSON"})
     _add_missing_columns("email_messages", {"is_starred": "BOOLEAN NOT NULL DEFAULT FALSE", "attachment_summary": "TEXT NOT NULL DEFAULT ''", "body_html": "TEXT NOT NULL DEFAULT ''"})
