@@ -90,7 +90,11 @@ def generate_with_external_provider(provider: str, prompt: str) -> str:
             },
         )
         result = payload.get("result") or {}
-        text = result.get("response") or result.get("output_text") or ""
+        choices = result.get("choices") or payload.get("choices") or []
+        choice_text = (((choices[0] if choices else {}).get("message") or {}).get("content"))
+        text = choice_text or result.get("response") or result.get("output_text") or ""
+        if not text:
+            log.warning("Cloudflare returned no text; top_level_keys=%s result_keys=%s", sorted(payload.keys()), sorted(result.keys()))
     else:
         raise ProviderUnavailable("Unknown AI provider.")
 
