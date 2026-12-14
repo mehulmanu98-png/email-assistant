@@ -1340,7 +1340,7 @@ def list_read_receipts(user: User = Depends(current_user), db: Session = Depends
     """Authenticated, user-scoped tracking records with every recorded pixel request."""
     rows = db.scalars(select(EmailOpenTracking).where(
         EmailOpenTracking.user_id == user.id
-    ).order_by(desc(EmailOpenTracking.created_at)).limit(500)).all()
+    ).order_by(desc(EmailOpenTracking.created_at), desc(EmailOpenTracking.id))).all()
     output = []
     for row in rows:
         events = db.scalars(select(EmailOpenEvent).where(
@@ -1354,6 +1354,11 @@ def list_read_receipts(user: User = Depends(current_user), db: Session = Depends
             draft = db.scalar(select(OutboundDraft).where(OutboundDraft.id == row.draft_id, OutboundDraft.user_id == user.id))
         elif row.draft_kind == "forward":
             draft = db.scalar(select(ForwardDraft).where(ForwardDraft.id == row.draft_id, ForwardDraft.user_id == user.id))
+        # Never present orphaned or pre-send tracking rows as a sent email.
+        # The provider message ID must match the exact draft that received the pixel.
+        if (not draft or draft.status != "sent" or not draft.provider_sent_id
+                or not row.provider_message_id or row.provider_message_id != draft.provider_sent_id):
+            continue
         output.append({
             "tracking_id": row.id,
             "kind": row.draft_kind,
@@ -1361,8 +1366,8 @@ def list_read_receipts(user: User = Depends(current_user), db: Session = Depends
             "recipient": ", ".join((draft.to_json or [])) if draft else None,
             "subject": draft.subject if draft else None,
             "status": draft.status if draft else "unavailable",
-            "sent_at": draft.updated_at if draft and draft.status == "sent" else None,
-            "tracking_enabled": row.enabled,
+            "sent_at": draft.sent_at,
+            "tracking_enabled": bool(row.enabled and row.provider_message_id == draft.provider_sent_id),
             "detected_open_count": row.detected_count or 0,
             "first_detected_at": row.first_detected_at,
             "last_detected_at": row.last_detected_at,
@@ -1378,9 +1383,9 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
     visible_statuses = ["queued", "sending", "sent", "send_uncertain", "failed"]
     output = []
 
-    def open_tracking(kind: str, draft_id: int):
+    def open_tracking(kind: str, draft_id: int, provider_sent_id: str | None):
         item = db.scalar(select(EmailOpenTracking).where(EmailOpenTracking.user_id == user.id, EmailOpenTracking.draft_kind == kind, EmailOpenTracking.draft_id == draft_id))
-        if not item:
+        if not item or not provider_sent_id or item.provider_message_id != provider_sent_id:
             return {"tracking_enabled": False, "detected_open_count": 0, "first_detected_at": None, "last_detected_at": None}
         return {"tracking_enabled": item.enabled, "detected_open_count": item.detected_count or 0, "first_detected_at": item.first_detected_at, "last_detected_at": item.last_detected_at}
 
@@ -1400,7 +1405,7 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.updated_at, "updated_at": draft.updated_at,
-            **open_tracking("reply", draft.id),
+            "sent_at": draft.sent_at, **open_tracking("reply", draft.id, draft.provider_sent_id),
         })
 
     forwards = db.scalars(select(ForwardDraft).where(
@@ -1418,7 +1423,7 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.updated_at, "updated_at": draft.updated_at,
-            **open_tracking("forward", draft.id),
+            "sent_at": draft.sent_at, **open_tracking("forward", draft.id, draft.provider_sent_id),
         })
 
     outbound = db.scalars(select(OutboundDraft).where(
@@ -1435,7 +1440,7 @@ def list_sent_items(user: User = Depends(current_user), db: Session = Depends(ge
             "subject": draft.subject, "body": draft.body, "status": draft.status,
             "provider_sent_id": draft.provider_sent_id,
             "created_at": draft.created_at, "updated_at": draft.updated_at,
-            **open_tracking("outbound", draft.id),
+            "sent_at": draft.sent_at, **open_tracking("outbound", draft.id, draft.provider_sent_id),
         })
 
     known_provider_ids = {item.get("provider_sent_id") for item in output if item.get("provider_sent_id")}
