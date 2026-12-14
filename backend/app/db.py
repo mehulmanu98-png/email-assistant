@@ -51,7 +51,11 @@ def init_db():
     from . import models  # noqa: F401
     Base.metadata.create_all(bind=engine)
     _add_missing_columns("users", {"auth_version": "INTEGER NOT NULL DEFAULT 0"})
-    _add_missing_columns("reply_drafts", {"provider_sent_id": "VARCHAR(500)"})
+    timestamp_type = "TIMESTAMP WITH TIME ZONE" if DATABASE_URL.get_backend_name() == "postgresql" else "DATETIME"
+    _add_missing_columns("reply_drafts", {"provider_sent_id": "VARCHAR(500)", "sent_at": timestamp_type})
+    _add_missing_columns("forward_drafts", {"sent_at": timestamp_type})
+    _add_missing_columns("outbound_drafts", {"sent_at": timestamp_type})
+    _add_missing_columns("email_open_tracking", {"provider_message_id": "VARCHAR(500)"})
     _add_missing_columns("outbound_drafts", {"attachments_json": "JSONB" if DATABASE_URL.get_backend_name() == "postgresql" else "JSON"})
     _add_missing_columns("email_messages", {"is_starred": "BOOLEAN NOT NULL DEFAULT FALSE", "attachment_summary": "TEXT NOT NULL DEFAULT ''", "body_html": "TEXT NOT NULL DEFAULT ''"})
     sync_time_type = "TIMESTAMP WITH TIME ZONE" if DATABASE_URL.get_backend_name() == "postgresql" else "DATETIME"
