@@ -79,3 +79,33 @@ def test_invalid_or_disabled_tracking_token_does_not_increment():
     assert row.first_detected_at is None
     db.close()
     engine.dispose()
+
+
+def test_each_valid_pixel_request_is_persisted_as_its_own_event():
+    from app.models import EmailOpenEvent
+
+    engine, db, user = make_db()
+    token = "event-test-token-with-sufficient-entropy"
+    row = EmailOpenTracking(
+        user_id=user.id, draft_kind="reply", draft_id=23,
+        token_hash=hashlib.sha256(token.encode()).hexdigest(), enabled=True,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    record_email_open(row.id, token, db)
+    record_email_open(row.id, token, db)
+    events = db.scalars(
+        select(EmailOpenEvent).where(
+            EmailOpenEvent.user_id == user.id,
+            EmailOpenEvent.tracking_id == row.id,
+        ).order_by(EmailOpenEvent.detected_at.asc(), EmailOpenEvent.id.asc())
+    ).all()
+    db.refresh(row)
+    assert row.detected_count == 2
+    assert len(events) == 2
+    assert events[0].detected_at <= events[1].detected_at
+    assert all(event.user_id == user.id for event in events)
+    db.close()
+    engine.dispose()
