@@ -134,18 +134,20 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
                     EmailActionJob.action == "read",
                     EmailActionJob.desired_read.is_not(None),
                 ).order_by(EmailActionJob.id.desc()).limit(1))
-                if latest_read_job:
+                if latest_read_job and latest_read_job.status != "succeeded":
                     desired_read = bool(latest_read_job.desired_read)
                     existing.is_read = desired_read
-                    if is_read == desired_read and latest_read_job.status != "succeeded":
+                    if is_read == desired_read:
                         latest_read_job.status = "succeeded"
                         latest_read_job.last_error = ""
-                    elif is_read != desired_read and latest_read_job.status in ("failed", "succeeded"):
+                    elif latest_read_job.status == "failed":
                         # Keep the local state stable and make the provider write-back
                         # eligible for retry on the next application start.
                         latest_read_job.status = "queued"
                         latest_read_job.next_attempt_at = datetime.now(timezone.utc)
                 else:
+                    # Once the provider write-back succeeded, later changes made
+                    # directly in Apple Mail can flow back into Email Assistant.
                     existing.is_read = is_read
                 # Backfill the original HTML alternative for older messages.
                 if not existing.body_html:
