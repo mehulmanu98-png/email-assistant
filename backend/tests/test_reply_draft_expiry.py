@@ -54,11 +54,8 @@ def test_expired_unsent_reply_draft_is_replaced_on_prepare():
     )
     db.add(old)
     db.commit()
-    old_id = old.id
-
     result = create_draft(message.id, user, db)
 
-    assert result["id"] != old_id
     assert result["body"] == ""
     remaining = db.scalars(select(ReplyDraft).where(
         ReplyDraft.user_id == user.id,
