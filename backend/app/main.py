@@ -1337,24 +1337,43 @@ def outbound_draft_out(draft: OutboundDraft, account: EmailAccount | None = None
 
 @app.get("/api/read-receipts")
 def list_read_receipts(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Authenticated, user-scoped tracking records with every recorded pixel request."""
+    """Authenticated, user-scoped receipts for provider-confirmed messages only."""
     rows = db.scalars(select(EmailOpenTracking).where(
         EmailOpenTracking.user_id == user.id
     ).order_by(desc(EmailOpenTracking.created_at), desc(EmailOpenTracking.id))).all()
+    if not rows:
+        return []
+
+    reply_ids = [row.draft_id for row in rows if row.draft_kind == "reply" and row.draft_id > 0]
+    outbound_ids = [row.draft_id for row in rows if row.draft_kind == "outbound" and row.draft_id > 0]
+    forward_ids = [row.draft_id for row in rows if row.draft_kind == "forward" and row.draft_id > 0]
+    drafts = {}
+    if reply_ids:
+        drafts.update({("reply", item.id): item for item in db.scalars(select(ReplyDraft).where(
+            ReplyDraft.user_id == user.id, ReplyDraft.id.in_(set(reply_ids))
+        )).all()})
+    if outbound_ids:
+        drafts.update({("outbound", item.id): item for item in db.scalars(select(OutboundDraft).where(
+            OutboundDraft.user_id == user.id, OutboundDraft.id.in_(set(outbound_ids))
+        )).all()})
+    if forward_ids:
+        drafts.update({("forward", item.id): item for item in db.scalars(select(ForwardDraft).where(
+            ForwardDraft.user_id == user.id, ForwardDraft.id.in_(set(forward_ids))
+        )).all()})
+
+    tracking_ids = [row.id for row in rows]
+    event_rows = db.scalars(select(EmailOpenEvent).where(
+        EmailOpenEvent.user_id == user.id,
+        EmailOpenEvent.tracking_id.in_(tracking_ids),
+    ).order_by(EmailOpenEvent.detected_at.asc(), EmailOpenEvent.id.asc())).all()
+    events_by_tracking = {}
+    for event in event_rows:
+        events_by_tracking.setdefault(event.tracking_id, []).append(event)
+
     output = []
     for row in rows:
-        events = db.scalars(select(EmailOpenEvent).where(
-            EmailOpenEvent.user_id == user.id,
-            EmailOpenEvent.tracking_id == row.id,
-        ).order_by(EmailOpenEvent.detected_at.asc(), EmailOpenEvent.id.asc())).all()
-        draft = None
-        if row.draft_kind == "reply":
-            draft = db.scalar(select(ReplyDraft).where(ReplyDraft.id == row.draft_id, ReplyDraft.user_id == user.id))
-        elif row.draft_kind == "outbound":
-            draft = db.scalar(select(OutboundDraft).where(OutboundDraft.id == row.draft_id, OutboundDraft.user_id == user.id))
-        elif row.draft_kind == "forward":
-            draft = db.scalar(select(ForwardDraft).where(ForwardDraft.id == row.draft_id, ForwardDraft.user_id == user.id))
-        # Never present orphaned or pre-send tracking rows as a sent email.
+        draft = drafts.get((row.draft_kind, row.draft_id))
+        # Never present orphaned, unsent or ambiguous records as sent messages.
         # The provider message ID must match the exact draft that received the pixel.
         if (not draft or draft.status != "sent" or not draft.provider_sent_id
                 or not row.provider_message_id or row.provider_message_id != draft.provider_sent_id):
@@ -1363,15 +1382,16 @@ def list_read_receipts(user: User = Depends(current_user), db: Session = Depends
             "tracking_id": row.id,
             "kind": row.draft_kind,
             "draft_id": row.draft_id,
-            "recipient": ", ".join((draft.to_json or [])) if draft else None,
-            "subject": draft.subject if draft else None,
-            "status": draft.status if draft else "unavailable",
+            "recipient": ", ".join((draft.to_json or [])),
+            "subject": draft.subject,
+            "status": draft.status,
             "sent_at": draft.sent_at,
             "tracking_enabled": bool(row.enabled and row.provider_message_id == draft.provider_sent_id),
             "detected_open_count": row.detected_count or 0,
             "first_detected_at": row.first_detected_at,
             "last_detected_at": row.last_detected_at,
-            "open_events": [{"id": event.id, "detected_at": event.detected_at} for event in events],
+            "open_events": [{"id": event.id, "detected_at": event.detected_at}
+                             for event in events_by_tracking.get(row.id, [])],
             "interpretation": "Image-load detections are estimates, not proof of human reading. Security scanners, image proxies, blocked images and Apple Mail Privacy Protection can affect results.",
         })
     return output
