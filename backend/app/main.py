@@ -105,17 +105,26 @@ def startup():
             db.commit()
     finally:
         db.close()
-    # Resume durable provider actions left queued by a prior process restart.
+    # Recover actions interrupted by a process restart and let one dispatcher
+    # atomically claim due jobs. This avoids duplicate provider calls at startup.
     recovery_db = SessionLocal()
     try:
-        pending_ids = recovery_db.scalars(
-            select(EmailActionJob.id).where(EmailActionJob.status.in_(["queued", "running"]))
-        ).all()
+        recovery_db.execute(
+            update(EmailActionJob)
+            .where(EmailActionJob.status.in_(["queued", "running"]))
+            .values(status="queued", next_attempt_at=utcnow())
+        )
+        recovery_db.commit()
     finally:
         recovery_db.close()
     import threading
-    for pending_id in pending_ids:
-        threading.Thread(target=_run_email_action_job, args=(pending_id,), daemon=True).start()
+    # Keep durable retries moving while the service stays online. A process
+    # restart is not required for queued provider actions to be retried.
+    threading.Thread(
+        target=_email_action_retry_dispatcher,
+        name="email-action-retry-dispatcher",
+        daemon=True,
+    ).start()
 
 
 _OPEN_PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b")
@@ -1114,6 +1123,56 @@ def _run_email_action_job(job_id: int):
                 return
         finally:
             db.close()
+
+
+def _email_action_retry_dispatcher():
+    """Dispatch due durable mailbox actions until the service shuts down."""
+    import time
+    import threading
+    while True:
+        db = SessionLocal()
+        try:
+            now = utcnow()
+            due_ids = db.scalars(
+                select(EmailActionJob.id)
+                .where(
+                    EmailActionJob.status == "queued",
+                    EmailActionJob.next_attempt_at <= now,
+                )
+                .order_by(EmailActionJob.next_attempt_at.asc(), EmailActionJob.id.asc())
+                .limit(25)
+            ).all()
+        except Exception:
+            logger.exception("Could not scan queued mailbox actions")
+            due_ids = []
+        finally:
+            db.close()
+        for job_id in due_ids:
+            claim_db = SessionLocal()
+            try:
+                claimed = claim_db.execute(
+                    update(EmailActionJob)
+                    .where(
+                        EmailActionJob.id == job_id,
+                        EmailActionJob.status == "queued",
+                        EmailActionJob.next_attempt_at <= utcnow(),
+                    )
+                    .values(status="running")
+                )
+                claim_db.commit()
+                if claimed.rowcount:
+                    threading.Thread(
+                        target=_run_email_action_job,
+                        args=(job_id,),
+                        name=f"mail-action-retry-{job_id}",
+                        daemon=True,
+                    ).start()
+            except Exception:
+                claim_db.rollback()
+                logger.exception("Could not claim queued mailbox action %s", job_id)
+            finally:
+                claim_db.close()
+        time.sleep(10)
 
 
 def _queue_provider_read_state(background_tasks: BackgroundTasks, row: EmailMessage, db: Session, is_read: bool):
