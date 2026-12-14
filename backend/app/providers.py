@@ -11,7 +11,7 @@ from email.message import EmailMessage as MIMEEmailMessage
 from email.utils import make_msgid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from .models import EmailAccount, EmailMessage as StoredMessage
+from .models import EmailAccount, EmailMessage as StoredMessage, EmailActionJob
 from .security import get_fernet
 
 def decode_mime(value: str | None) -> str:
@@ -126,9 +126,17 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
                 StoredMessage.provider_message_id == message_id
             ))
             if existing:
-                # Provider flags are authoritative during sync. This keeps read
-                # state consistent when messages are read or unread in Apple Mail.
-                existing.is_read = is_read
+                # Do not let a mailbox sync overwrite a user's just-requested
+                # read/unread state while the provider write-back is still queued.
+                # The action worker verifies the provider flag before completing.
+                pending_read_change = db.scalar(select(EmailActionJob.id).where(
+                    EmailActionJob.message_id == existing.id,
+                    EmailActionJob.action == "read",
+                    EmailActionJob.status.in_(["queued", "running"]),
+                ).limit(1))
+                if not pending_read_change:
+                    # Provider flags are authoritative once no write-back is pending.
+                    existing.is_read = is_read
                 # Backfill the original HTML alternative for older messages.
                 if not existing.body_html:
                     existing.body_html = _html_body(parsed)
