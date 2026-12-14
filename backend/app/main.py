@@ -768,8 +768,8 @@ def email_ai_assist(message_id: int, data: EmailAIAssistIn,
         "grammar": "Correct grammar, spelling, punctuation and obvious language errors only. Do not change meaning, facts, tone or structure unnecessarily.",
         "ask": "Answer the user's question using only the supplied email context. If the emails do not contain the answer, say so.",
         "chat": "Continue the email-writing conversation. Follow the latest user instruction in the context of the current draft and previous turns.",
-        "summary": "Summarise this individual email accurately in concise bullet points. Include key facts, requests, dates and actions.",
-        "thread_summary": "Summarise the complete email thread chronologically. Highlight decisions, open questions, commitments, deadlines and next actions.",
+        "summary": "Create a high-quality executive summary of this individual email. Identify the sender's purpose, the essential facts, any questions or requests directed to the user, dates/deadlines, commitments, risks or unusual claims, and the exact next action (if any). Distinguish explicit facts from implications. Ignore signatures, disclaimers, tracking text and quoted history unless essential.",
+        "thread_summary": "Create a decision-ready summary of the complete email thread. Explain the original purpose, how the discussion evolved, decisions reached, unresolved questions, each party's commitments, dates/deadlines, risks/dependencies and the next action with its owner. Identify contradictions or changed positions. Distinguish confirmed facts from assumptions and disclose incomplete thread retrieval.",
     }
     try:
         rows = [source]
@@ -792,7 +792,13 @@ def email_ai_assist(message_id: int, data: EmailAIAssistIn,
         elif data.mode == "grammar":
             task = "Return only the corrected complete email body. Make the smallest changes needed."
         elif data.mode in {"summary", "thread_summary"}:
-            task = "Return a concise, readable summary. Do not infer missing facts."
+            task = (
+                "Return clean plain text only (no Markdown markers, no ## headings, no asterisks, no code fences). "
+                "Use these short labelled sections when applicable: PURPOSE; KEY DETAILS; WHAT IS REQUIRED FROM ME; "
+                "DATES AND COMMITMENTS; RISKS OR OPEN QUESTIONS; NEXT ACTION. "
+                "Use concise bullets under each heading. Omit empty sections. Be specific, prioritise what matters to the recipient, "
+                "preserve names, amounts and dates exactly, and never invent missing details. If no action is required, say so explicitly."
+            )
         elif data.mode == "chat":
             task = "If the user asks to change, rewrite, shorten, expand, soften, strengthen, rephrase or correct the current draft, return the COMPLETE revised email body only, preserving facts and intent. If the user asks a question rather than requesting an edit, answer conversationally and clearly. Never invent facts or commitments."
         else:
@@ -1180,6 +1186,27 @@ def get_email_action_status(action_id: int, user: User = Depends(current_user), 
     }
 
 
+@app.get("/api/blocked-senders")
+def list_blocked_senders(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(BlockedSender).where(
+        BlockedSender.user_id == user.id
+    ).order_by(BlockedSender.address.asc())).all()
+    return [{"id": row.id, "address": row.address, "created_at": row.created_at} for row in rows]
+
+
+@app.delete("/api/blocked-senders/{blocked_id}")
+def unblock_sender(blocked_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(BlockedSender).where(
+        BlockedSender.id == blocked_id, BlockedSender.user_id == user.id
+    ))
+    if not row:
+        raise HTTPException(404, "Blocked sender not found")
+    address = row.address
+    db.delete(row)
+    db.commit()
+    return {"unblocked": address, "scope": "app_only"}
+
+
 @app.post("/api/messages/{message_id}/block")
 def block_sender(message_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     row = db.scalar(select(EmailMessage).where(
@@ -1196,7 +1223,8 @@ def block_sender(message_id: int, user: User = Depends(current_user), db: Sessio
     if not existing:
         db.add(BlockedSender(user_id=user.id, address=address))
         db.commit()
-    return {"blocked": address, "scope": "app_only", "provider_blocking": False}
+    return {"blocked": address, "scope": "app_only", "provider_blocking": False,
+            "provider_note": "iCloud Mail sender blocking is not exposed through its IMAP interface."}
 
 def outbound_draft_out(draft: OutboundDraft, account: EmailAccount | None = None):
     return {
