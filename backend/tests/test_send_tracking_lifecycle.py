@@ -87,3 +87,65 @@ def test_ambiguous_provider_result_keeps_tracking_disabled(monkeypatch):
     assert tracking.provider_message_id is None
     db.close()
     engine.dispose()
+
+
+def test_existing_tracking_attempt_prevents_automatic_resend(monkeypatch):
+    from app.models import EmailOpenTracking
+
+    engine, factory, db, draft = make_worker_db(monkeypatch)
+    db.add(EmailOpenTracking(
+        user_id=draft.user_id,
+        draft_kind="outbound",
+        draft_id=draft.id,
+        token_hash="a" * 64,
+        enabled=False,
+    ))
+    db.commit()
+
+    def must_not_send(*args, **kwargs):
+        raise AssertionError("A draft with a prior tracking attempt must not be resent automatically.")
+
+    monkeypatch.setattr(worker, "send_icloud", must_not_send)
+    assert worker.run_send_once() is True
+    db.expire_all()
+
+    saved = db.get(OutboundDraft, draft.id)
+    tracking_rows = db.scalars(select(EmailOpenTracking).where(
+        EmailOpenTracking.user_id == saved.user_id,
+        EmailOpenTracking.draft_kind == "outbound",
+        EmailOpenTracking.draft_id == saved.id,
+    )).all()
+    assert saved.status == "send_uncertain"
+    assert len(tracking_rows) == 1
+    assert tracking_rows[0].enabled is False
+    assert tracking_rows[0].provider_message_id is None
+    db.close()
+    engine.dispose()
+
+
+def test_tracking_identity_is_unique_per_user_kind_and_draft():
+    from sqlalchemy.exc import IntegrityError
+    from app.models import EmailOpenTracking
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = factory()
+    user = User(email="tracking-unique@example.com", password_hash="test")
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    db.add(EmailOpenTracking(user_id=user.id, draft_kind="reply", draft_id=42, token_hash="b" * 64))
+    db.commit()
+    db.add(EmailOpenTracking(user_id=user.id, draft_kind="reply", draft_id=42, token_hash="c" * 64))
+    try:
+        db.commit()
+        raise AssertionError("Duplicate tracking identity should be rejected.")
+    except IntegrityError:
+        db.rollback()
+    db.close()
+    engine.dispose()
