@@ -25,9 +25,13 @@ def verify_password(password: str, encoded: str) -> bool:
     except Exception:
         return False
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(user_id: int, auth_version: int = 0) -> str:
     now = datetime.now(timezone.utc)
-    return jwt.encode({"sub": str(user_id), "iat": now, "exp": now + timedelta(hours=12)}, settings.jwt_secret, algorithm="HS256")
+    return jwt.encode(
+        {"sub": str(user_id), "ver": int(auth_version), "iat": now, "exp": now + timedelta(hours=12)},
+        settings.jwt_secret,
+        algorithm="HS256",
+    )
 
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     token = request.cookies.get(COOKIE_NAME)
@@ -41,6 +45,8 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = db.scalar(select(User).where(User.id == user_id))
     if not user:
         raise HTTPException(401, "Account not found")
+    if int(payload.get("ver", 0)) != int(user.auth_version or 0):
+        raise HTTPException(401, "Session revoked. Please sign in again.")
     return user
 
 def get_fernet() -> Fernet:
