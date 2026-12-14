@@ -126,16 +126,26 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
                 StoredMessage.provider_message_id == message_id
             ))
             if existing:
-                # Do not let a mailbox sync overwrite a user's just-requested
-                # read/unread state while the provider write-back is still queued.
-                # The action worker verifies the provider flag before completing.
-                pending_read_change = db.scalar(select(EmailActionJob.id).where(
+                # Email Assistant's last explicit read/unread choice is authoritative
+                # for the UI. Provider sync is asynchronous and must never revert it.
+                # Once iCloud reports the requested value, the pending action is reconciled.
+                latest_read_job = db.scalar(select(EmailActionJob).where(
                     EmailActionJob.message_id == existing.id,
                     EmailActionJob.action == "read",
-                    EmailActionJob.status.in_(["queued", "running"]),
-                ).limit(1))
-                if not pending_read_change:
-                    # Provider flags are authoritative once no write-back is pending.
+                    EmailActionJob.desired_read.is_not(None),
+                ).order_by(EmailActionJob.id.desc()).limit(1))
+                if latest_read_job:
+                    desired_read = bool(latest_read_job.desired_read)
+                    existing.is_read = desired_read
+                    if is_read == desired_read and latest_read_job.status != "succeeded":
+                        latest_read_job.status = "succeeded"
+                        latest_read_job.last_error = ""
+                    elif is_read != desired_read and latest_read_job.status in ("failed", "succeeded"):
+                        # Keep the local state stable and make the provider write-back
+                        # eligible for retry on the next application start.
+                        latest_read_job.status = "queued"
+                        latest_read_job.next_attempt_at = datetime.now(timezone.utc)
+                else:
                     existing.is_read = is_read
                 # Backfill the original HTML alternative for older messages.
                 if not existing.body_html:
