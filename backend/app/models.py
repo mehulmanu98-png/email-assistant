@@ -81,6 +81,7 @@ class ReplyDraft(Base):
     status: Mapped[str] = mapped_column(String(30), default="draft")
     provider_sent_id: Mapped[str | None] = mapped_column(String(500), nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 class AppleDevice(Base):
