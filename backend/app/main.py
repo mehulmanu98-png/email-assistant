@@ -1052,6 +1052,16 @@ def _run_email_action_job(job_id: int):
             account = db.get(EmailAccount, row.account_id)
             if not account:
                 raise RuntimeError("Source account unavailable.")
+            if job.action == "read":
+                latest_read_job_id = db.scalar(select(EmailActionJob.id).where(
+                    EmailActionJob.message_id == row.id,
+                    EmailActionJob.action == "read",
+                ).order_by(EmailActionJob.id.desc()).limit(1))
+                if latest_read_job_id != job.id:
+                    job.status = "superseded"
+                    job.last_error = "A newer read-state choice replaced this action."
+                    db.commit()
+                    return
             job.status = "running"
             job.attempt_count = attempt
             db.commit()
@@ -1089,7 +1099,9 @@ def _run_email_action_job(job_id: int):
             try:
                 job = db.get(EmailActionJob, job_id)
                 if job:
-                    job.status = "queued" if attempt < len(delays) else "failed"
+                    # Keep the last requested state durable even after bounded
+                    # immediate retries. A later app restart or mailbox sync can retry.
+                    job.status = "queued"
                     job.attempt_count = attempt
                     job.next_attempt_at = utcnow() + timedelta(seconds=(delays[attempt] if attempt < len(delays) else 0))
                     job.last_error = (str(exc).replace("\\n", " ").replace("\\r", " ")[:300]
@@ -1112,6 +1124,16 @@ def _queue_provider_read_state(background_tasks: BackgroundTasks, row: EmailMess
 
 
 def _enqueue_email_action(db: Session, row: EmailMessage, action: str, desired_read: bool | None = None):
+    if action == "read":
+        # A newer explicit choice replaces older queued choices. This prevents
+        # delayed retries from applying an obsolete read/unread state to iCloud.
+        older_jobs = db.scalars(select(EmailActionJob).where(
+            EmailActionJob.message_id == row.id,
+            EmailActionJob.action == "read",
+            EmailActionJob.status == "queued",
+        )).all()
+        for older in older_jobs:
+            older.status = "superseded"
     job = EmailActionJob(
         user_id=row.user_id, message_id=row.id, action=action,
         desired_read=desired_read, status="queued", attempt_count=0,
