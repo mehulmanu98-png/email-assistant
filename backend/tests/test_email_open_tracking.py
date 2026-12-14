@@ -1,4 +1,5 @@
 import hashlib
+from datetime import timezone
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -164,7 +165,7 @@ def test_read_receipts_are_scoped_to_authenticated_user():
     receipts = list_read_receipts(user, db)
     assert len(receipts) == 1
     assert receipts[0]["tracking_id"] == own.id
-    assert receipts[0]["sent_at"] == sent_at
+    assert receipts[0]["sent_at"].replace(tzinfo=timezone.utc) == sent_at
     assert receipts[0]["recipient"] == "recipient@example.com"
     assert len(receipts[0]["open_events"]) == 1
     db.close()
