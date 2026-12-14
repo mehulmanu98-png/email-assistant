@@ -81,7 +81,7 @@ class ReplyDraft(Base):
     status: Mapped[str] = mapped_column(String(30), default="draft")
     provider_sent_id: Mapped[str | None] = mapped_column(String(500), nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 class AppleDevice(Base):
@@ -189,7 +189,7 @@ class EmailOpenTracking(Base):
     draft_id: Mapped[int] = mapped_column(Integer, index=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     provider_message_id: Mapped[str | None] = mapped_column(String(500), nullable=True, index=True)
-    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     detected_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     first_detected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_detected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
