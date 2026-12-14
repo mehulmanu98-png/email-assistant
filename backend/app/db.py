@@ -59,6 +59,11 @@ def init_db():
     _add_missing_columns("forward_drafts", {"sent_at": timestamp_type})
     _add_missing_columns("outbound_drafts", {"sent_at": timestamp_type})
     _add_missing_columns("email_open_tracking", {"provider_message_id": "VARCHAR(500)"})
+    with engine.begin() as connection:
+        connection.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_email_open_tracking_provider_message_id "
+            "ON email_open_tracking (provider_message_id)"
+        ))
     _add_missing_columns("outbound_drafts", {"attachments_json": "JSONB" if DATABASE_URL.get_backend_name() == "postgresql" else "JSON"})
     _add_missing_columns("email_messages", {"is_starred": "BOOLEAN NOT NULL DEFAULT FALSE", "attachment_summary": "TEXT NOT NULL DEFAULT ''", "body_html": "TEXT NOT NULL DEFAULT ''"})
     sync_time_type = "TIMESTAMP WITH TIME ZONE" if DATABASE_URL.get_backend_name() == "postgresql" else "DATETIME"
