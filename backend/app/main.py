@@ -1637,8 +1637,8 @@ def draft_out(draft: ReplyDraft, account: EmailAccount | None = None):
         "id": draft.id, "message_id": draft.message_id,
         "to": draft.to_json, "cc": draft.cc_json, "bcc": draft.bcc_json,
         "subject": draft.subject, "body": draft.body, "status": draft.status,
-        "created_at": draft.created_at,
-        "expires_at": _as_utc(draft.created_at) + timedelta(days=30),
+        "created_at": draft.created_at or draft.updated_at,
+        "expires_at": _as_utc(draft.created_at or draft.updated_at) + timedelta(days=30),
         "updated_at": draft.updated_at, "from_account": account.email if account else None
     }
 
