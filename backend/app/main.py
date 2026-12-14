@@ -76,7 +76,10 @@ async def private_api_response_headers(request: Request, call_next):
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         if settings.app_env == "production":
+            response.headers["Content-Security-Policy"] = "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; upgrade-insecure-requests"
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 
@@ -258,7 +261,7 @@ def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
         db.delete(throttle)
         db.commit()
     response.set_cookie(
-        COOKIE_NAME, create_access_token(user.id), httponly=True,
+        COOKIE_NAME, create_access_token(user.id, user.auth_version), httponly=True,
         secure=settings.app_env == "production", samesite="strict", max_age=43200, path="/"
     )
     return {"email": user.email}
@@ -267,6 +270,15 @@ def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
 def logout(response: Response):
     response.delete_cookie(COOKIE_NAME, path="/", httponly=True, samesite="strict")
     return {"ok": True}
+
+@app.post("/api/auth/logout-all")
+def logout_all(response: Response, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Invalidate every browser session issued before this request."""
+    user.auth_version = int(user.auth_version or 0) + 1
+    db.commit()
+    response.delete_cookie(COOKIE_NAME, path="/", httponly=True, samesite="strict")
+    return {"ok": True, "sessions_revoked": True}
+
 
 @app.get("/api/auth/me")
 def me(user: User = Depends(current_user)):
