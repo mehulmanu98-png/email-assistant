@@ -6,7 +6,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base
 from app.main import record_email_open, list_read_receipts
-from app.models import EmailOpenTracking, User
+from app.models import EmailOpenTracking, User, EmailAccount, OutboundDraft
 
 
 def make_db():
@@ -119,8 +119,22 @@ def test_read_receipts_are_scoped_to_authenticated_user():
     db.add(other)
     db.commit()
     db.refresh(other)
+    account = EmailAccount(user_id=user.id, provider="icloud", email="tracking-test@example.com")
+    db.add(account)
+    db.commit()
+    db.refresh(account)
+    sent_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+    draft = OutboundDraft(
+        user_id=user.id, account_id=account.id, to_json=["recipient@example.com"],
+        subject="Tracked test", body="Test body", status="sent",
+        provider_sent_id="provider-message-1", sent_at=sent_at,
+    )
+    db.add(draft)
+    db.commit()
+    db.refresh(draft)
     own = EmailOpenTracking(
-        user_id=user.id, draft_kind="outbound", draft_id=1,
+        user_id=user.id, draft_kind="outbound", draft_id=draft.id,
+        provider_message_id="provider-message-1",
         token_hash=hashlib.sha256(b"own-token").hexdigest(), enabled=True,
         detected_count=1,
     )
@@ -139,9 +153,19 @@ def test_read_receipts_are_scoped_to_authenticated_user():
     ])
     db.commit()
 
+    # An orphaned historical row must not be presented as a sent message.
+    orphan = EmailOpenTracking(
+        user_id=user.id, draft_kind="outbound", draft_id=0,
+        token_hash=hashlib.sha256(b"orphan-token").hexdigest(), enabled=False,
+    )
+    db.add(orphan)
+    db.commit()
+
     receipts = list_read_receipts(user, db)
     assert len(receipts) == 1
     assert receipts[0]["tracking_id"] == own.id
+    assert receipts[0]["sent_at"] == sent_at
+    assert receipts[0]["recipient"] == "recipient@example.com"
     assert len(receipts[0]["open_events"]) == 1
     db.close()
     engine.dispose()
