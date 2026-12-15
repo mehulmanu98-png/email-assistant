@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, delete
 from sqlalchemy.exc import IntegrityError
 from .db import SessionLocal, init_db
 from .models import SyncJob, EmailAccount, ScheduleRun, UserSettings, WorkerLease, ReplyDraft, ForwardDraft, OutboundDraft, EmailMessage, ActivityLog, EmailOpenTracking
@@ -77,6 +77,38 @@ def release_worker_lease(token: str) -> None:
 def retry_delay(attempt_count: int) -> timedelta:
     """Bound transient sync retries with short exponential backoff."""
     return timedelta(minutes=5 * (2 ** max(0, attempt_count - 1)))
+
+
+
+def _expired_reply_draft_delete_statement(cutoff):
+    """Only delete untouched-by-status, unsent reply drafts older than their original creation time."""
+    return delete(ReplyDraft).where(
+        ReplyDraft.status == "draft",
+        ReplyDraft.created_at.is_not(None),
+        ReplyDraft.created_at < cutoff,
+        ReplyDraft.provider_sent_id.is_(None),
+    )
+
+
+def cleanup_expired_reply_drafts(now: datetime | None = None, retention_days: int = 30) -> int:
+    """Automatically remove only expired unsent ReplyDraft rows; updated_at never extends expiry."""
+    if retention_days != 30:
+        raise ValueError("Reply draft retention is fixed at 30 days.")
+    current = now or datetime.now(timezone.utc)
+    cutoff = _as_utc(current) - timedelta(days=30)
+    db = SessionLocal()
+    try:
+        result = db.execute(_expired_reply_draft_delete_statement(cutoff))
+        deleted = max(0, result.rowcount or 0)
+        db.commit()
+        if deleted:
+            log.info("Removed %s expired unsent reply draft(s).", deleted)
+        return deleted
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
 
 
 def due_sync_slots(now_local: datetime, times: list[str]) -> list[str]:
@@ -371,6 +403,9 @@ def run_scheduled_batch(max_jobs: int = 100) -> int:
         log.info("Another mailbox worker execution holds the Neon lease; skipping this overlapping trigger.")
         return 0
     try:
+        expired_replies = cleanup_expired_reply_drafts()
+        if expired_replies:
+            log.info("Automatic reply-draft expiry cleanup removed %s row(s).", expired_replies)
         recovered = recover_stale_jobs()
         added = schedule_due_syncs()
         if recovered:
@@ -405,8 +440,12 @@ def run_send_batch(max_jobs: int = 25) -> int:
 def main() -> None:
     init_db()
     log.info("Worker running: mailbox sync and configured background email/attachment summaries enabled; proactive notifications disabled.")
+    next_expiry_cleanup = 0.0
     while True:
         try:
+            if time.monotonic() >= next_expiry_cleanup:
+                cleanup_expired_reply_drafts()
+                next_expiry_cleanup = time.monotonic() + 3600
             schedule_due_syncs()
             did_send = run_send_once()
             did_sync = run_once()
