@@ -10,6 +10,7 @@ from .db import get_db
 from .models import User
 
 COOKIE_NAME = "ea_session"
+ACCESS_TOKEN_TTL = timedelta(hours=8)
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
@@ -28,7 +29,7 @@ def verify_password(password: str, encoded: str) -> bool:
 def create_access_token(user_id: int, auth_version: int = 0) -> str:
     now = datetime.now(timezone.utc)
     return jwt.encode(
-        {"sub": str(user_id), "ver": int(auth_version), "iat": now, "exp": now + timedelta(hours=12)},
+        {"sub": str(user_id), "ver": int(auth_version), "iat": now, "exp": now + ACCESS_TOKEN_TTL},
         settings.jwt_secret,
         algorithm="HS256",
     )

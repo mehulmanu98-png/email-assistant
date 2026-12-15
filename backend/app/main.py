@@ -27,7 +27,7 @@ from .models import (
     AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, EmailOpenTracking, EmailOpenEvent, ExternalSentMessage, utcnow
 )
 from .security import (
-    hash_password, verify_password, create_access_token, current_user,
+    hash_password, verify_password, create_access_token, current_user, ACCESS_TOKEN_TTL,
     get_fernet, COOKIE_NAME
 )
 from .schemas import (
@@ -275,7 +275,7 @@ def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
         db.commit()
     response.set_cookie(
         COOKIE_NAME, create_access_token(user.id, user.auth_version), httponly=True,
-        secure=settings.app_env == "production", samesite="strict", max_age=43200, path="/"
+        secure=settings.app_env == "production", samesite="strict", max_age=int(ACCESS_TOKEN_TTL.total_seconds()), path="/"
     )
     return {"email": user.email}
 
@@ -833,8 +833,17 @@ def email_ai_assist(message_id: int, data: EmailAIAssistIn,
             timeout=60.0,
         )
         if response.status_code >= 400:
-            logger.warning("Gemini API returned HTTP %s", response.status_code)
-            raise HTTPException(502, "Gemini could not complete this request. Check the Gemini API key, model access and usage limits.")
+            status = response.status_code
+            logger.warning("Gemini API returned HTTP %s for configured model %s", status, settings.gemini_model)
+            if status == 429:
+                raise HTTPException(503, "Gemini rate limit or quota reached (HTTP 429). Wait for the free-tier quota window to reset, then retry.")
+            if status in {401, 403}:
+                raise HTTPException(503, f"Gemini rejected the configured API key or model permission (HTTP {status}). Check the key's Google AI Studio project and model access.")
+            if status == 400:
+                raise HTTPException(502, "Gemini rejected the request (HTTP 400). Check that GEMINI_MODEL is a supported Interactions API model and the request is valid.")
+            if status >= 500:
+                raise HTTPException(503, f"Gemini is temporarily unavailable (HTTP {status}). Your reply draft remains open and editable; retry generation later.")
+            raise HTTPException(502, f"Gemini rejected the request (HTTP {status}). Your reply draft remains open and editable.")
         payload = response.json()
         output = []
         for step in payload.get("steps", []):
@@ -861,10 +870,14 @@ def email_ai_assist(message_id: int, data: EmailAIAssistIn,
         }
     except HTTPException:
         raise
+    except httpx.TimeoutException:
+        db.rollback()
+        logger.warning("Email AI request timed out while contacting Gemini")
+        raise HTTPException(504, "Gemini request timed out. Your reply draft remains open and editable; retry generation.")
     except Exception as exc:
         db.rollback()
         logger.warning("Email AI request failed: %s", type(exc).__name__)
-        raise HTTPException(502, "Email AI request failed. Please retry.")
+        raise HTTPException(502, f"Email AI request failed ({type(exc).__name__}). Your reply draft remains open and editable; retry.")
 
 @app.get("/api/messages/{message_id}/attachments")
 def message_attachments(

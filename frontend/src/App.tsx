@@ -48,7 +48,7 @@ export default function App(){
  const [taskTitle,setTaskTitle]=useState(""),[taskText,setTaskText]=useState(""),[taskPriority,setTaskPriority]=useState("normal"),[deadline,setDeadline]=useState(""),[deadlineType,setDeadlineType]=useState("target");
  const [conversations,setConversations]=useState<any[]>([]),[conversation,setConversation]=useState<any>(null),[chatInput,setChatInput]=useState(""),[showChatWidget,setShowChatWidget]=useState(false);
  const [draft,setDraft]=useState<any>(null),[showOriginal,setShowOriginal]=useState(false);
- const [aiReady,setAiReady]=useState(false),[backgroundSummariesEnabled,setBackgroundSummariesEnabled]=useState(false),[emailAiPrompt,setEmailAiPrompt]=useState(""),[emailAiHistory,setEmailAiHistory]=useState<any[]>([]),[emailAiBusy,setEmailAiBusy]=useState(false),[emailAiResponse,setEmailAiResponse]=useState(""),[summaryBusy,setSummaryBusy]=useState(false);
+ const [aiReady,setAiReady]=useState(false),[emailAiError,setEmailAiError]=useState(""),[backgroundSummariesEnabled,setBackgroundSummariesEnabled]=useState(false),[emailAiPrompt,setEmailAiPrompt]=useState(""),[emailAiHistory,setEmailAiHistory]=useState<any[]>([]),[emailAiBusy,setEmailAiBusy]=useState(false),[emailAiResponse,setEmailAiResponse]=useState(""),[summaryBusy,setSummaryBusy]=useState(false);
  const [fullThread,setFullThread]=useState<any[]>([]),[fullThreadStatus,setFullThreadStatus]=useState<any>(null),[showFullThread,setShowFullThread]=useState(false),[showThreadSummary,setShowThreadSummary]=useState(false),[fullThreadBusy,setFullThreadBusy]=useState(false);
  const [showOlderThreadMessages,setShowOlderThreadMessages]=useState(false),[expandedThreadMessageId,setExpandedThreadMessageId]=useState<any>(null);
  const [forwardDraft,setForwardDraft]=useState<any>(null),[forwardBusy,setForwardBusy]=useState(false);
@@ -122,26 +122,34 @@ export default function App(){
  const saveFollowupSnooze=async(e:FormEvent)=>{e.preventDefault();if(!snoozingFollowup||!snoozeUntil)return;const until=new Date(snoozeUntil);if(Number.isNaN(until.getTime())||until.getTime()<=Date.now()){setNotice("Choose a future date and time to snooze this follow-up.");return;}try{await api.snoozeFollowup(snoozingFollowup.id,until.toISOString());setSnoozingFollowup(null);setSnoozeUntil("");setNotice("Follow-up snoozed until "+until.toLocaleString()+".");await refresh()}catch(err){setNotice(err instanceof Error?err.message:String(err))}};
  const prepareReplyDraftFor=async(messageId:number)=>{
   setForwardDraft(null);
-  let next=await api.createDraft(messageId);
-  // Never overwrite an existing user-edited reply. Only generate into a new/empty draft.
-  if(aiReady && next.status==="draft" && !String(next.body||"").trim()){
-   setEmailAiBusy(true);
-   try{
-    const instruction="Draft a professional, natural reply to this email. Be concise, address the sender's actual questions or requests, and do not invent facts or commitments.";
-    const result=await api.emailAIAssist(messageId,{mode:"draft",instruction,draft_body:"",history:[]});
-    next=await api.saveDraft(next.id,{to:next.to||[],cc:next.cc||[],bcc:next.bcc||[],subject:next.subject,body:result.text});
-    setEmailAiHistory([{role:"user",content:instruction},{role:"assistant",content:result.text}]);
-    setEmailAiResponse(result.text);
-    setNotice("AI reply draft prepared and saved. Review and edit it before any sending; nothing has been sent.");
-   }catch(err){
-    setNotice("Reply draft opened, but AI could not populate it: "+(err instanceof Error?err.message:String(err)));
-   }finally{setEmailAiBusy(false)}
-  }else if(String(next.body||"").trim()){
+  const next=await api.createDraft(messageId);
+  setDraft(next); // Open the editable draft immediately; AI latency must not block the Reply workflow.
+  setEmailAiError("");
+  if(String(next.body||"").trim()){
    setNotice("Your existing editable reply draft has been reopened without overwriting it.");
-  }else{
-   setNotice("Reply draft opened. Connect Gemini to generate a populated AI reply.");
+   return next;
   }
-  setDraft(next);
+  if(next.status!=="draft")return next;
+  if(!aiReady){
+   setEmailAiError("AI is unavailable because the server does not report a configured Gemini key. You can still write and save this reply manually.");
+   setNotice("Reply draft opened. AI generation is unavailable; the editable draft is ready for manual writing.");
+   return next;
+  }
+  setEmailAiBusy(true);
+  try{
+   const instruction="Draft a professional, natural reply to this email. Be concise, address the sender's actual questions or requests, and do not invent facts or commitments.";
+   const result=await api.emailAIAssist(messageId,{mode:"draft",instruction,draft_body:"",history:[]});
+   setEmailAiHistory([{role:"user",content:instruction},{role:"assistant",content:result.text}]);
+   setEmailAiResponse(result.text);
+   // Populate only if the user has not started typing while generation was running.
+   setDraft((current:any)=>current?.id===next.id&&!String(current.body||"").trim()?{...current,body:result.text}:current);
+   setEmailAiError("");
+   setNotice("AI reply is now in the editable draft. Review and save it; nothing has been sent.");
+  }catch(err){
+   const message=err instanceof Error?err.message:"Gemini could not generate a reply.";
+   setEmailAiError(message);
+   setNotice("Reply draft is open and editable, but AI generation failed: "+message);
+  }finally{setEmailAiBusy(false)}
   return next;
  };
  const createDraft=async()=>{if(!selected)return;try{await prepareReplyDraftFor(selected.id)}catch(err){setNotice(String(err))}};
@@ -162,8 +170,8 @@ export default function App(){
  const sendOutboundEmail=async()=>{if(outboundDraft&&["sent","queued","sending","send_uncertain"].includes(outboundDraft.status)){setNotice("This draft is already queued or has a send result that needs checking.");return;}if(!outboundFromId){setNotice("Choose the From account explicitly before sending.");return;}const data=outboundPayload();if(!(data.to.length+data.cc.length+data.bcc.length)){setNotice("Add at least one recipient.");return;}if(!data.subject.trim()||!data.body.trim()){setNotice("Add a subject and message body before sending.");return;}setComposeBusy(true);try{const saved=outboundDraft?.id?await api.saveOutboundDraft(outboundDraft.id,data):await api.createOutboundDraft(data);setOutboundDraft(saved);const result=await api.sendOutboundDraft(saved.id,saved.updated_at);setNotice(result.status==="queued"?"Email accepted into the secure sending queue.":"The provider did not confirm acceptance.");setSavedOutboundDrafts(rows=>[{...saved,status:result.status||"queued"},...rows.filter((x:any)=>x.id!==saved.id)]);setShowCompose(false);setOutboundDraft(null);setOutboundFiles([]);await refresh()}catch(err){setNotice(err instanceof Error?err.message:String(err))}finally{setComposeBusy(false)}};
  const generateAttachmentSummary=async()=>{if(!selected||!attachments.length||!aiReady)return;setAttachmentSummaryBusy(true);try{const result=await api.summarizeAttachments(selected.id,attachments.filter((x:any)=>x.available!==false).map((x:any)=>x.index));setAttachmentSummary(result.summary||"No attachment summary was returned.");setNotice("Attachment summary generated.");}catch(err){setNotice(err instanceof Error?err.message:"Could not summarise attachments.")}finally{setAttachmentSummaryBusy(false)}};
  const generateEmailSummary=async(mode:"summary"|"thread_summary")=>{if(!selected||!aiReady)return;setSummaryBusy(true);try{const result=await api.emailAIAssist(selected.id,{mode,instruction:"Summarise accurately and do not invent details."});const field=mode==="summary"?"summary":"thread_summary";setSelected((current:any)=>current?.id===selected.id?{...current,[field]:result.text}:current);setMessages(rows=>rows.map(x=>x.id===selected.id?{...x,[field]:result.text}:x));setNotice(mode==="summary"?"Email summary generated.":"Entire email trail summary generated.");}catch(err){setNotice(err instanceof Error?err.message:"Could not generate summary.")}finally{setSummaryBusy(false)}};
- const runEmailAI=async(mode:"draft"|"rephrase"|"grammar"|"ask"|"chat")=>{if(!selected||!aiReady){setNotice("Gemini is not connected yet. Add the Gemini API key to the Render service environment first.");return;}const instruction=emailAiPrompt.trim();if(mode==="ask"&&!instruction){setNotice("Enter what you want to ask or change.");return;}if((mode==="rephrase"||mode==="grammar")&&!draft?.body?.trim()){setNotice("Write or paste your email first, then ask Gemini to improve it.");return;}const userText=instruction||(mode==="draft"?"Draft a professional reply to this email.":mode==="rephrase"?"Rephrase my current draft while keeping its meaning.":"Correct grammar and spelling only.");const nextHistory=[...emailAiHistory,{role:"user",content:userText}].slice(-10);setEmailAiBusy(true);setEmailAiPrompt("");try{const result=await api.emailAIAssist(selected.id,{mode,instruction:userText,draft_body:draft?.body||"",history:emailAiHistory});setEmailAiHistory([...nextHistory,{role:"assistant",content:result.text}].slice(-12));setEmailAiResponse(result.text);if(result.provider_scan_complete===false)setNotice("Gemini response ready, but the provider could not confirm the entire email trail.");}catch(err){setEmailAiPrompt(userText);setNotice(err instanceof Error?err.message:"Gemini could not complete the request. Please retry.");}finally{setEmailAiBusy(false)}};
- const applyEmailAI=()=>{if(!draft||!emailAiResponse)return;setDraft({...draft,body:emailAiResponse});setNotice("AI suggestion applied to your editable reply. Review it before saving or sending.")};
+ const runEmailAI=async(mode:"draft"|"rephrase"|"grammar"|"ask"|"chat")=>{if(!selected||!aiReady){const reason="AI generation is unavailable because the server reports no configured Gemini key. The draft remains editable and can be saved manually.";setEmailAiError(reason);setNotice(reason);return;}setEmailAiError("");const instruction=emailAiPrompt.trim();if(mode==="ask"&&!instruction){setNotice("Enter what you want to ask or change.");return;}if((mode==="rephrase"||mode==="grammar")&&!draft?.body?.trim()){setNotice("Write or paste your email first, then ask Gemini to improve it.");return;}const userText=instruction||(mode==="draft"?"Draft a professional reply to this email.":mode==="rephrase"?"Rephrase my current draft while keeping its meaning.":"Correct grammar and spelling only.");const nextHistory=[...emailAiHistory,{role:"user",content:userText}].slice(-10);setEmailAiBusy(true);setEmailAiPrompt("");try{const result=await api.emailAIAssist(selected.id,{mode,instruction:userText,draft_body:draft?.body||"",history:emailAiHistory});setEmailAiHistory([...nextHistory,{role:"assistant",content:result.text}].slice(-12));setEmailAiResponse(result.text);setEmailAiError("");if(mode==="draft"){setDraft((current:any)=>current?.id===draft?.id&&!String(current.body||"").trim()?{...current,body:result.text}:current);}if(result.provider_scan_complete===false)setNotice("Gemini response ready, but the provider could not confirm the entire email trail.");}catch(err){const message=err instanceof Error?err.message:"Gemini could not complete the request. Please retry.";setEmailAiPrompt(userText);setEmailAiError(message);setNotice(message);}finally{setEmailAiBusy(false)}};
+ const applyEmailAI=()=>{if(!draft||!emailAiResponse)return;setDraft((current:any)=>current?.id===draft.id?{...current,body:emailAiResponse}:current);setEmailAiError("");setNotice("AI suggestion applied to your editable reply. Review it before saving or sending.")};
  const saveDraft=async()=>{if(!draft)return;try{setDraft(await api.saveDraft(draft.id,draft));setNotice("Internal draft saved.")}catch(err){setNotice(String(err))}};
  const sendDraft=async()=>{if(!draft||["sent","queued","sending","send_uncertain"].includes(draft.status))return;try{const saved=await api.saveDraft(draft.id,draft);setDraft(saved);const result=await api.sendDraft(saved.id,saved.updated_at);setDraft({...saved,status:result.status||"queued"});setNotice(result.status==="queued"?"Reply queued. It will appear in Sent as QUEUED and in this conversation immediately; the status changes to SENT when iCloud accepts it.":"The provider did not confirm acceptance.");await refresh();if(selected?.id){const thread=await api.thread(selected.id);const chronological=(thread.messages||[]).slice().sort((a:any,b:any)=>new Date(a.received_at||0).getTime()-new Date(b.received_at||0).getTime());setFullThread(chronological);setFullThreadStatus(thread);setShowOlderThreadMessages(false);setExpandedThreadMessageId(chronological[chronological.length-1]?.id??null)}}catch(err){setNotice(err instanceof Error?err.message:String(err));}};
  if(user===null)return <div className="splash">Loading private workspace…</div>;
@@ -214,8 +222,8 @@ export default function App(){
      <label>Subject</label><input value={draft.subject||""} onChange={e=>setDraft({...draft,subject:e.target.value})}/>
      <label>Message</label><textarea rows={7} placeholder="Write your reply here, or ask Gemini to draft one below." value={draft.body||""} onChange={e=>setDraft({...draft,body:e.target.value})}/>
      <div className="email-ai-agent"><div className="email-ai-agent-head"><div><b><MessageSquare size={15}/> AI writing assistant</b><small>{aiReady?"Gemini connected · Your draft stays editable":"Add GEMINI_API_KEY in Render to activate"}</small></div><span className="ai-provider-chip">GEMINI</span></div>
-      <div className="email-ai-quick-actions"><button type="button" className="button secondary compact" disabled={!aiReady||emailAiBusy} onClick={()=>runEmailAI("draft")}>Draft reply</button><button type="button" className="button secondary compact" disabled={!aiReady||emailAiBusy} onClick={()=>runEmailAI("rephrase")}>Rephrase</button><button type="button" className="button secondary compact" disabled={!aiReady||emailAiBusy} onClick={()=>runEmailAI("grammar")}>Fix grammar</button></div>
-      {emailAiHistory.length>0&&<div className="email-ai-chat">{emailAiHistory.map((item:any,i:number)=><div className={"email-ai-turn "+item.role} key={i}><small>{item.role==="user"?"YOU":"GEMINI"}</small><p>{item.content}</p></div>)}</div>}
+      <div className="email-ai-quick-actions"><button type="button" className="button secondary compact" disabled={!aiReady||emailAiBusy} onClick={()=>runEmailAI("draft")}>{emailAiBusy?"Generating…":"Generate / retry reply"}</button><button type="button" className="button secondary compact" disabled={!aiReady||emailAiBusy} onClick={()=>runEmailAI("rephrase")}>Rephrase</button><button type="button" className="button secondary compact" disabled={!aiReady||emailAiBusy} onClick={()=>runEmailAI("grammar")}>Fix grammar</button></div>
+      {emailAiError&&<p className="error" role="alert">{emailAiError}</p>}{emailAiHistory.length>0&&<div className="email-ai-chat">{emailAiHistory.map((item:any,i:number)=><div className={"email-ai-turn "+item.role} key={i}><small>{item.role==="user"?"YOU":"GEMINI"}</small><p>{item.content}</p></div>)}</div>}
       <form className="email-ai-prompt" onSubmit={e=>{e.preventDefault();void runEmailAI("chat")}}><input value={emailAiPrompt} onChange={e=>setEmailAiPrompt(e.target.value)} placeholder="Tell AI what to write or change… e.g. make it warmer and shorter" disabled={!aiReady||emailAiBusy}/><button className="button primary compact" disabled={!aiReady||emailAiBusy||!emailAiPrompt.trim()}>{emailAiBusy?"Working…":"Send"}</button></form>
       {emailAiResponse&&<div className="email-ai-result"><div><b>Latest suggestion</b><button type="button" className="button secondary compact" onClick={applyEmailAI}>Apply to draft</button></div><p>{emailAiResponse}</p></div>}
       <small className="draft-ai-note">AI never sends your email. Applying a suggestion only changes this editable draft. You remain in control of Save and Send Reply.</small>
