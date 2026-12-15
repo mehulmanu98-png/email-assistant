@@ -29,7 +29,7 @@ If the code expires or was already used, create a new one. Revoke a lost device 
 
 ## B. Create the queue runner shortcut
 
-Create **Email Assistant — Run Queue**. Add the following actions in order.
+If you already enrolled a device and created **Email Assistant — Run Queue**, keep that enrollment and add the Calendar event branch below to the existing shortcut; you do not need to enrol the device again.\n\nCreate **Email Assistant — Run Queue** if this is your first setup. Add the following actions in order.
 
 ### 1. Poll
 
