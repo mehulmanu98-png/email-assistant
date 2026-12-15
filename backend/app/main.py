@@ -2129,13 +2129,18 @@ def queue_apple_command(
         "title": data.title.strip(),
         "body": data.body,
         "due_at": due_at.isoformat() if due_at else None,
-        "start_at": start_at.isoformat() if start_at else None,
-        "end_at": end_at.isoformat() if end_at else None,
-        "location": data.location.strip(),
         "timezone": data.timezone,
         "source_message_id": data.message_id,
         "idempotency_marker": f"[EmailAssistantCommand:{data.idempotency_key}]",
     }
+    # Keep the legacy note/reminder payload shape stable so retries of commands
+    # queued before this feature remain idempotent across the deployment.
+    if data.command_type == "calendar_event":
+        payload.update({
+            "start_at": start_at.isoformat(),
+            "end_at": end_at.isoformat(),
+            "location": data.location.strip(),
+        })
     existing = db.scalar(select(AppleDeviceCommand).where(
         AppleDeviceCommand.user_id == user.id,
         AppleDeviceCommand.idempotency_key == data.idempotency_key,
