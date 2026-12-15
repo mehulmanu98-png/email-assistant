@@ -182,9 +182,16 @@ def health(db: Session = Depends(get_db)):
     return {
         "status": "ok",
         "providers": {"icloud": "imap_smtp", "gmail": "google_oauth"},
+        # Compatibility flag: this means a key is configured, not that Gemini was probed.
         "ai_ready": bool(settings.gemini_api_key),
         "ai_provider": "gemini" if settings.gemini_api_key else "not_configured",
-        "ai_status": "ready" if settings.gemini_api_key else "awaiting_gemini_api_key",
+        "ai_status": "key_configured_provider_unverified" if settings.gemini_api_key else "awaiting_gemini_api_key",
+        "ai_provider_configured": bool(settings.gemini_api_key),
+        "ai_provider_verified": False,
+        "ai_status_message": (
+            "Gemini API key configured; provider availability is checked when generating."
+            if settings.gemini_api_key else "Gemini API key is not configured."
+        ),
         "background_summaries_enabled": bool(settings.gemini_api_key and settings.gemini_background_summaries_enabled),
         "scheduled_mailbox_sync": True,
         "notifications": False
@@ -765,7 +772,7 @@ def message_thread(
 def email_ai_assist(message_id: int, data: EmailAIAssistIn,
                     user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not settings.gemini_api_key:
-        raise HTTPException(503, "Gemini is not connected yet. Add GEMINI_API_KEY to the Render service environment to enable AI.")
+        raise HTTPException(503, "Gemini API key is not configured. Add GEMINI_API_KEY to the service environment to enable AI.")
     source = db.scalar(select(EmailMessage).where(
         EmailMessage.id == message_id, EmailMessage.user_id == user.id,
         EmailMessage.is_trashed.is_(False),
@@ -913,7 +920,7 @@ def summarize_message_attachments(
     user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     if not settings.gemini_api_key:
-        raise HTTPException(503, "Gemini is not connected yet.")
+        raise HTTPException(503, "Gemini API key is not configured.")
     row = db.scalar(select(EmailMessage).where(
         EmailMessage.id == message_id, EmailMessage.user_id == user.id,
         EmailMessage.is_trashed.is_(False),
@@ -2515,7 +2522,7 @@ def conversation_message(
         })
         item.messages = history
         db.commit()
-        raise HTTPException(503, "AI chat is not connected. Check the Gemini API key in the service settings.")
+        raise HTTPException(503, "AI chat is unavailable because the Gemini API key is not configured. Check the service settings.")
     recent = history[-20:]
     transcript = "\\n\\n".join(
         ("USER: " if entry.get("role") == "user" else "ASSISTANT: ") + str(entry.get("content", ""))[:6000]
