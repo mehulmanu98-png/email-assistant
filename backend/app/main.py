@@ -1356,10 +1356,11 @@ def list_read_receipts(user: User = Depends(current_user), db: Session = Depends
     event_tracking_ids = []
     candidate_rows = []
     for kind, model in draft_groups:
+        created_column = getattr(model, "created_at", model.updated_at)
         drafts = db.scalars(select(model).where(
             model.user_id == user.id,
             model.status.in_(visible_statuses),
-        ).order_by(desc(model.sent_at), desc(model.created_at), desc(model.id))).all()
+        ).order_by(desc(model.sent_at), desc(created_column), desc(model.id))).all()
         for draft in drafts:
             row = tracking_by_draft.get((kind, draft.id))
             exact_association = bool(
