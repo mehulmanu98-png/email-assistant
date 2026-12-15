@@ -710,6 +710,9 @@ def test_apple_reminder_requires_due_time_and_uses_idempotency():
         assert valid.status_code == 200
         assert valid.json()["status"] == "pending_on_device"
         assert valid.json()["payload"]["due_at"].endswith("+00:00")
+        assert "start_at" not in valid.json()["payload"]
+        assert "end_at" not in valid.json()["payload"]
+        assert "location" not in valid.json()["payload"]
 
 
 
