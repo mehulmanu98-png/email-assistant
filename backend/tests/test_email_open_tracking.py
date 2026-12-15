@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base
 from app.main import record_email_open, list_read_receipts
-from app.models import EmailOpenTracking, User, EmailAccount, EmailMessage, OutboundDraft, ReplyDraft
+from app.models import EmailOpenTracking, User, EmailAccount, EmailMessage, OutboundDraft, ReplyDraft, ExternalSentMessage
 
 
 def make_db():
@@ -194,5 +194,41 @@ def test_read_receipts_are_scoped_to_authenticated_user():
     assert by_kind["outbound"]["recipient"] == "recipient@example.com"
     assert len(by_kind["outbound"]["open_events"]) == 1
     assert len(by_kind["reply"]["open_events"]) == 1
+    db.close()
+    engine.dispose()
+
+
+
+def test_read_receipts_include_external_and_ambiguous_messages_as_unavailable():
+    engine, db, user = make_db()
+    account = EmailAccount(user_id=user.id, provider="icloud", email="inventory@example.com")
+    db.add(account)
+    db.commit()
+    db.refresh(account)
+
+    uncertain = OutboundDraft(
+        user_id=user.id, account_id=account.id, to_json=["uncertain@example.com"],
+        subject="Provider outcome unclear", body="Do not expose this body",
+        status="send_uncertain", provider_sent_id=None,
+    )
+    db.add(uncertain)
+    external = ExternalSentMessage(
+        user_id=user.id, account_id=account.id, provider_message_id="external-provider-id",
+        thread_key="external-thread", sender="inventory@example.com",
+        recipients_json=["external@example.com"], cc_json=[], subject="External sent",
+        body_text="Do not expose external body", body_html="",
+    )
+    db.add(external)
+    db.commit()
+
+    receipts = list_read_receipts(user, db)
+    by_kind = {item["kind"]: item for item in receipts}
+    assert "outbound" in by_kind and "external" in by_kind
+    assert by_kind["outbound"]["status"] == "send_uncertain"
+    assert by_kind["outbound"]["tracking_status"] == "unavailable"
+    assert by_kind["external"]["tracking_status"] == "unavailable"
+    assert by_kind["external"]["recipient"] == "external@example.com"
+    assert all("body" not in item for item in receipts)
+    assert all(item["detected_open_count"] == 0 for item in receipts)
     db.close()
     engine.dispose()
