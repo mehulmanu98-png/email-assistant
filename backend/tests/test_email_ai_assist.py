@@ -60,7 +60,7 @@ def test_ai_reply_reports_missing_provider_key(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         main.email_ai_assist(123, EmailAIAssistIn(mode="draft"), SimpleNamespace(id=7), db)
     assert exc.value.status_code == 503
-    assert "not connected" in exc.value.detail.lower()
+    assert "api key is not configured" in exc.value.detail.lower()
 
 
 @pytest.mark.parametrize(
