@@ -1441,7 +1441,7 @@ def list_read_receipts(user: User = Depends(current_user), db: Session = Depends
 
     output.sort(key=lambda item: (
         item["sent_at"] is not None,
-        item["sent_at"] or datetime.min.replace(tzinfo=timezone.utc),
+        str(item["sent_at"] or ""),
         item["record_key"],
     ), reverse=True)
     return output
