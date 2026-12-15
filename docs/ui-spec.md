@@ -182,7 +182,7 @@ The AI Assistant is a ChatGPT-style workspace for natural-language commands, ema
 - Ask questions about selected emails or linked conversations.
 - Request summaries, quotation comparisons, reports, and reply preparation.
 - Ask for task updates, all active tasks, completed work, remaining work, or blockers.
-- Create Apple Notes and Reminders through authenticated device Shortcuts.
+- Create Apple Notes, Reminders and local Apple Calendar meeting events through authenticated device Shortcuts. Calendar event creation does not invite attendees or send invitations.
 - AI can propose actions and execute only the supported operations under the approval rules in the functional specification.
 
 ### Task side panel

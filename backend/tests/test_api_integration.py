@@ -710,6 +710,60 @@ def test_apple_reminder_requires_due_time_and_uses_idempotency():
         assert valid.status_code == 200
         assert valid.json()["status"] == "pending_on_device"
         assert valid.json()["payload"]["due_at"].endswith("+00:00")
+        assert "start_at" not in valid.json()["payload"]
+        assert "end_at" not in valid.json()["payload"]
+        assert "location" not in valid.json()["payload"]
+
+
+
+def test_apple_calendar_event_validates_interval_timezone_and_idempotency():
+    with TestClient(app) as client:
+        login(client)
+        missing_times = client.post("/api/apple/commands", json={
+            "command_type": "calendar_event",
+            "title": "Supplier meeting",
+            "timezone": "Asia/Kolkata",
+            "idempotency_key": str(uuid.uuid4()),
+        })
+        assert missing_times.status_code == 422
+
+        key = str(uuid.uuid4())
+        invalid_interval = client.post("/api/apple/commands", json={
+            "command_type": "calendar_event",
+            "title": "Supplier meeting",
+            "start_at": "2026-12-16T11:00:00",
+            "end_at": "2026-12-16T10:30:00",
+            "timezone": "Asia/Kolkata",
+            "idempotency_key": key,
+        })
+        assert invalid_interval.status_code == 422
+
+        payload = {
+            "command_type": "calendar_event",
+            "title": "Supplier meeting",
+            "body": "Discuss delivery milestones.",
+            "start_at": "2026-12-16T11:00:00",
+            "end_at": "2026-12-16T11:30:00",
+            "location": "Mumbai",
+            "timezone": "Asia/Kolkata",
+            "idempotency_key": key,
+        }
+        created = client.post("/api/apple/commands", json=payload)
+        assert created.status_code == 200
+        data = created.json()
+        assert data["command_type"] == "calendar_event"
+        assert data["status"] == "pending_on_device"
+        assert data["payload"]["start_at"].endswith("05:30:00+00:00")
+        assert data["payload"]["end_at"].endswith("06:00:00+00:00")
+        assert data["payload"]["location"] == "Mumbai"
+
+        repeated = client.post("/api/apple/commands", json=payload)
+        assert repeated.status_code == 200
+        assert repeated.json()["id"] == data["id"]
+
+        changed = {**payload, "location": "Pune"}
+        conflict = client.post("/api/apple/commands", json=changed)
+        assert conflict.status_code == 409
 
 
 def test_read_state_is_saved_immediately_and_provider_updates_run_asynchronously(monkeypatch):

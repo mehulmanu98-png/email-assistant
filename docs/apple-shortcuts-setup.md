@@ -1,12 +1,12 @@
-# Apple Shortcuts bridge — setup and acceptance
+# Apple Shortcuts bridge — Notes, Reminders & Calendar setup and acceptance
 
-This guide connects Email Assistant's durable Notes/Reminders queue to a **private, user-owned Apple Shortcut**. A queued command is not a native Apple item until the Shortcut submits a successful receipt.
+This guide connects Email Assistant's durable Notes/Reminders/Calendar queue to a **private, user-owned Apple Shortcut**. A queued command is not a native Apple item until the Shortcut submits a successful receipt.
 
 ## Prerequisites
 
 - Sign in to Email Assistant at https://email-assistant-mehul.onrender.com
-- An iPhone or Mac signed in to the Apple Account that owns Notes/Reminders.
-- Apple Shortcuts installed.
+- An iPhone or Mac signed in to the Apple Account that owns Notes, Reminders and Calendar.
+- Apple Shortcuts installed, with access to Apple Notes, Reminders and Calendar.
 - Create two private shortcuts: **Email Assistant — Enrol Device** (one-time) and **Email Assistant — Run Queue** (recurring/manual).
 - Do not share either shortcut. The device token is a bearer credential. Store it only in the private shortcut's own configuration and never in a note, email, screenshot, GitHub, or chat.
 - Use the HTTPS dashboard origin below. Do not send tokens to any other host.
@@ -29,7 +29,7 @@ If the code expires or was already used, create a new one. Revoke a lost device 
 
 ## B. Create the queue runner shortcut
 
-Create **Email Assistant — Run Queue**. Add the following actions in order.
+If you already enrolled a device and created **Email Assistant — Run Queue**, keep that enrollment and add the Calendar event branch below to the existing shortcut; you do not need to enrol the device again.\n\nCreate **Email Assistant — Run Queue** if this is your first setup. Add the following actions in order.
 
 ### 1. Poll
 
@@ -48,6 +48,7 @@ Each command contains `id`, `command_type`, `payload`, `lease_token` and `lease_
 The payload's `idempotency_marker` is unique to this command. Before creating anything, search the relevant native app for that marker:
 - Notes: search note title/body for the marker.
 - Reminders: search reminder title/notes for the marker.
+- Calendar: search event title/notes for the marker (or the event title and time if Notes are not searchable).
 
 If a matching item already exists, do not create a duplicate. Treat it as successful and submit the existing item's identifier as `native_record_id`.
 
@@ -65,6 +66,15 @@ For `command_type = reminder`:
 - Notes: include `payload.body` (if non-empty) and `payload.idempotency_marker`
 - Set the due date from `payload.due_at`. The server supplies an ISO-8601 UTC timestamp; convert it to the device's local date/time for display. The original timezone is also in `payload.timezone`.
 - If no due date is present, do not create the reminder; report failure.
+
+For `command_type = calendar_event`:
+- Create an event in the user's chosen/default Apple Calendar.
+- Title: `payload.title`
+- Start and end: `payload.start_at` and `payload.end_at` (ISO-8601 UTC); convert to the device's local date/time. The original timezone is in `payload.timezone`.
+- Location: `payload.location` when non-empty.
+- Notes: include `payload.body` (if non-empty) and `payload.idempotency_marker`.
+- Do not add attendees or send invitations. The command creates a local calendar event only; attendees can be added by the user in Calendar after confirming the event.
+- If the end is not after the start, do not create the event; report failure.
 
 ### 4. Submit a receipt
 
