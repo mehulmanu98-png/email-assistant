@@ -82,10 +82,13 @@ class AppleDeviceEnrollIn(BaseModel):
 
 
 class AppleCommandIn(BaseModel):
-    command_type: Literal["note", "reminder"]
+    command_type: Literal["note", "reminder", "calendar_event"]
     title: str = Field(min_length=1, max_length=500)
     body: str = Field(default="", max_length=20000)
     due_at: datetime | None = None
+    start_at: datetime | None = None
+    end_at: datetime | None = None
+    location: str = Field(default="", max_length=500)
     timezone: str = Field(default="Asia/Kolkata", min_length=1, max_length=64)
     message_id: int | None = None
     device_id: int | None = Field(default=None, gt=0)
