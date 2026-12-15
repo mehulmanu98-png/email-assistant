@@ -9,7 +9,7 @@ The selected deployment target is a **Render Free Web Service** running the exis
 - **Dashboard/API:** Render Web Service on the Free plan, deployed from this repository using `render.yaml`. The frontend is served by FastAPI from the same origin. The free service may spin down after inactivity; the first visit/request can take time to wake it. It is not an always-on SLA.
 - **Database:** keep the existing Neon Free PostgreSQL project. Use its pooled connection URL. Do not create a new database or replace the existing encryption key.
 - **Mailbox worker:** GitHub Actions runs the one-shot worker every five minutes and can also be started manually. It checks the configured 08:00, 12:00 and 17:00 Asia/Kolkata sync slots, and drains queued manual sync jobs. GitHub scheduled runs can be delayed; five minutes is a target cadence, not a guarantee.
-- **AI:** disabled. No AI API key, paid fallback or automatic credit purchase.
+- **AI:** on-demand Gemini email assistance is available when a Gemini API key is configured; key configuration does not guarantee provider availability. Background enrichment is separately opt-in and disabled by default. No paid fallback or automatic credit purchase.
 - **Email safety:** outgoing email requires explicit user confirmation. Approval places the reviewed draft in a durable queue; the background worker sends it once and reports provider acceptance. Ambiguous provider outcomes are marked `send_uncertain` and are never automatically retried. Reply All remains the default for replies.
 - **Mac requirement:** the Mac is needed only for optional local administration, not for the hosted dashboard or scheduled worker.
 
