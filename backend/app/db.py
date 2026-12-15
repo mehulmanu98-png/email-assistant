@@ -64,6 +64,12 @@ def init_db():
             "CREATE INDEX IF NOT EXISTS ix_email_open_tracking_provider_message_id "
             "ON email_open_tracking (provider_message_id)"
         ))
+        # One tracking identity per app-managed send. Never silently merge duplicate
+        # tokens/events: if a legacy duplicate exists, startup fails closed for review.
+        connection.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_email_open_tracking_user_kind_draft "
+            "ON email_open_tracking (user_id, draft_kind, draft_id)"
+        ))
     _add_missing_columns("outbound_drafts", {"attachments_json": "JSONB" if DATABASE_URL.get_backend_name() == "postgresql" else "JSON"})
     _add_missing_columns("email_messages", {"is_starred": "BOOLEAN NOT NULL DEFAULT FALSE", "attachment_summary": "TEXT NOT NULL DEFAULT ''", "body_html": "TEXT NOT NULL DEFAULT ''"})
     sync_time_type = "TIMESTAMP WITH TIME ZONE" if DATABASE_URL.get_backend_name() == "postgresql" else "DATETIME"

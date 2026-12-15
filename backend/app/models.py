@@ -194,6 +194,12 @@ class EmailOpenTracking(Base):
     first_detected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_detected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        Index(
+            "uq_email_open_tracking_user_kind_draft",
+            "user_id", "draft_kind", "draft_id", unique=True,
+        ),
+    )
 
 
 class EmailOpenEvent(Base):

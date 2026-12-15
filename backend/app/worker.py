@@ -206,6 +206,22 @@ def run_send_once() -> bool:
             return True
 
         tracking_kind = "reply" if isinstance(draft, ReplyDraft) else "forward" if isinstance(draft, ForwardDraft) else "outbound"
+        prior_tracking = db.scalar(select(EmailOpenTracking).where(
+            EmailOpenTracking.user_id == draft.user_id,
+            EmailOpenTracking.draft_kind == tracking_kind,
+            EmailOpenTracking.draft_id == draft.id,
+        ).with_for_update())
+        if prior_tracking:
+            # A previous worker may have stopped between token creation and provider
+            # confirmation. Its outcome cannot be inferred safely, so never resend.
+            draft.status = "send_uncertain"
+            db.commit()
+            log.warning(
+                "Approved send draft %s already has a tracking attempt; automatic resend refused.",
+                draft.id,
+            )
+            return True
+
         tracking_token = secrets.token_urlsafe(32)
         tracking = EmailOpenTracking(
             user_id=draft.user_id, draft_kind=tracking_kind, draft_id=draft.id,
