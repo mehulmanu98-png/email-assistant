@@ -21,6 +21,32 @@ def login(client: TestClient) -> None:
     assert response.status_code == 200
 
 
+def test_health_reports_key_configuration_without_claiming_provider_verification(monkeypatch):
+    monkeypatch.setattr(main_module.settings, "gemini_api_key", "test-placeholder")
+    with TestClient(app) as client:
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        payload = health.json()
+        assert payload["ai_ready"] is True  # legacy UI compatibility: key configured
+        assert payload["ai_provider_configured"] is True
+        assert payload["ai_provider_verified"] is False
+        assert payload["ai_status"] == "key_configured_provider_unverified"
+        assert "availability is checked when generating" in payload["ai_status_message"]
+
+
+def test_health_reports_missing_gemini_key_without_provider_probe(monkeypatch):
+    monkeypatch.setattr(main_module.settings, "gemini_api_key", "")
+    with TestClient(app) as client:
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        payload = health.json()
+        assert payload["ai_ready"] is False
+        assert payload["ai_provider_configured"] is False
+        assert payload["ai_provider_verified"] is False
+        assert payload["ai_status"] == "awaiting_gemini_api_key"
+        assert payload["ai_status_message"] == "Gemini API key is not configured."
+
+
 def test_dashboard_health_login_and_editable_sync_schedule():
     with TestClient(app) as client:
         health = client.get("/api/health")
