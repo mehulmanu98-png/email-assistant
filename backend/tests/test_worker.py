@@ -58,3 +58,22 @@ def test_worker_lease_prevents_overlapping_runner_and_releases(monkeypatch):
     assert third
     worker.release_worker_lease(third)
     engine.dispose()
+
+
+
+def test_expired_reply_cleanup_is_strictly_scoped_to_original_created_at():
+    from datetime import datetime, timezone
+    from sqlalchemy.dialects import postgresql
+    from app.worker import _expired_reply_draft_delete_statement
+
+    cutoff = datetime(2026, 11, 15, tzinfo=timezone.utc)
+    sql = str(_expired_reply_draft_delete_statement(cutoff).compile(
+        dialect=postgresql.dialect(),
+        compile_kwargs={"literal_binds": True},
+    ))
+    assert "reply_drafts.status = 'draft'" in sql
+    assert "reply_drafts.created_at <" in sql
+    assert "reply_drafts.provider_sent_id IS NULL" in sql
+    assert "updated_at" not in sql
+    # No status outside exact 'draft' can be selected by this delete statement.
+    assert "status IN" not in sql
