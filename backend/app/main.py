@@ -2088,6 +2088,8 @@ def queue_apple_command(
         raise HTTPException(422, "A Note needs some content.")
     if data.command_type == "reminder" and not data.due_at:
         raise HTTPException(422, "A Reminder needs a due date and time.")
+    if data.command_type == "calendar_event" and (not data.start_at or not data.end_at):
+        raise HTTPException(422, "A Calendar event needs both a start and end time.")
     if data.message_id and not db.scalar(select(EmailMessage).where(
         EmailMessage.id == data.message_id,
         EmailMessage.user_id == user.id,
@@ -2102,19 +2104,34 @@ def queue_apple_command(
         if not device:
             raise HTTPException(404, "Selected Apple device is unavailable or revoked.")
     due_at = data.due_at
-    if due_at:
+    start_at = data.start_at
+    end_at = data.end_at
+    if due_at or start_at or end_at:
         from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
         try:
             zone = ZoneInfo(data.timezone)
         except ZoneInfoNotFoundError:
             raise HTTPException(422, "Invalid time zone.")
-        if due_at.tzinfo is None:
-            due_at = due_at.replace(tzinfo=zone)
-        due_at = due_at.astimezone(timezone.utc)
+
+        def as_utc(value):
+            if value is None:
+                return None
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=zone)
+            return value.astimezone(timezone.utc)
+
+        due_at = as_utc(due_at)
+        start_at = as_utc(start_at)
+        end_at = as_utc(end_at)
+        if data.command_type == "calendar_event" and end_at <= start_at:
+            raise HTTPException(422, "Calendar event end time must be after its start time.")
     payload = {
         "title": data.title.strip(),
         "body": data.body,
         "due_at": due_at.isoformat() if due_at else None,
+        "start_at": start_at.isoformat() if start_at else None,
+        "end_at": end_at.isoformat() if end_at else None,
+        "location": data.location.strip(),
         "timezone": data.timezone,
         "source_message_id": data.message_id,
         "idempotency_marker": f"[EmailAssistantCommand:{data.idempotency_key}]",
