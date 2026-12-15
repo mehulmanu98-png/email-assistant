@@ -27,7 +27,7 @@ from .models import (
     AppleDeviceEnrollment, AppleDeviceCommand, ActivityLog, EmailOpenTracking, EmailOpenEvent, ExternalSentMessage, utcnow
 )
 from .security import (
-    hash_password, verify_password, create_access_token, current_user,
+    hash_password, verify_password, create_access_token, current_user, ACCESS_TOKEN_TTL,
     get_fernet, COOKIE_NAME
 )
 from .schemas import (
@@ -275,7 +275,7 @@ def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
         db.commit()
     response.set_cookie(
         COOKIE_NAME, create_access_token(user.id, user.auth_version), httponly=True,
-        secure=settings.app_env == "production", samesite="strict", max_age=43200, path="/"
+        secure=settings.app_env == "production", samesite="strict", max_age=int(ACCESS_TOKEN_TTL.total_seconds()), path="/"
     )
     return {"email": user.email}
 
