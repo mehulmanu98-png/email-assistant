@@ -47,9 +47,14 @@ The selected deployment target is a **Render Free Web Service** running the exis
 
 ## AI and other unfinished features
 
-AI summaries, AI-generated replies, automatic follow-up extraction, delegated AI task execution and attachment-content analysis are not active.
+AI functionality is partially implemented and must not be described as wholly disabled:
 
-The following non-AI features are implemented in the current source:
+- **On-demand email AI assistance:** `POST /api/messages/{message_id}/ai-assist` supports reply drafting, rephrasing, grammar correction, questions, drafting chat, single-email summaries and thread summaries. It calls the configured Gemini Interactions API model only when `GEMINI_API_KEY` is present. A configured key is not proof of provider availability; generation itself is the provider check. AI-generated replies remain editable and are never sent automatically.
+- **Background enrichment:** email and supported attachment summaries are implemented separately in the mailbox worker. They remain opt-in and are disabled by default through `GEMINI_BACKGROUND_SUMMARIES_ENABLED=false`. This setting is independent of on-demand email AI assistance.
+- **Not implemented:** automatic follow-up extraction, AI-generated task execution/delegation, and image/OCR analysis of scanned attachments.
+- **OpenAI/ChatGPT integration:** app-managed conversations and tasks are persisted, but do not yet generate ChatGPT answers or execute delegated AI work. The commercial integration and compliant runtime requirements below remain blockers.
+
+No live provider acceptance test is implied by these code paths. Production provider availability must be verified through an explicitly authorised generation test; do not expose API keys or enable paid fallback.
 - Original attachment listing, secure viewing and download from the source mailbox.
 - Separate forward drafts with optional original attachments and explicit send approval.
 - App-managed email-thread linking, one-time history backfill and append-on-sync deduplication.
