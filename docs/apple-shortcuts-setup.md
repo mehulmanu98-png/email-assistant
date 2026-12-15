@@ -47,7 +47,8 @@ Each command contains `id`, `command_type`, `payload`, `lease_token` and `lease_
 
 The payload's `idempotency_marker` is unique to this command. Before creating anything, search the relevant native app for that marker:
 - Notes: search note title/body for the marker.
-- Reminders: search reminder title/notes for the marker.\n- Calendar: search event title/notes for the marker (or the event title and time if Notes are not searchable).
+- Reminders: search reminder title/notes for the marker.
+- Calendar: search event title/notes for the marker (or the event title and time if Notes are not searchable).
 
 If a matching item already exists, do not create a duplicate. Treat it as successful and submit the existing item's identifier as `native_record_id`.
 
