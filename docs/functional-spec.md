@@ -219,15 +219,17 @@ Automatic background execution does not grant permission to send emails, permane
 - "Save to Email Drafts" is an optional, explicit action.
 - Preserve user edits and draft versions. Repeated syncs must not create duplicate drafts.
 
-## 14. Apple Notes and Reminders
+## 14. Apple Notes, Reminders and Calendar
 
 - Add Note must create a real native Apple Note.
-- Add Reminder must create a real native Apple Reminder.
+- Add Reminder must create a real native Apple Reminder with a due date/time interpreted in the selected IANA timezone (Asia/Kolkata by default).
+- Schedule Meeting must create a native Apple Calendar event with title, start, end, optional location and notes. End must be after start.
+- Calendar event creation is local to the selected/default Apple Calendar and does not add attendees or send invitations; invitations remain a separate user-controlled action in Calendar.
 - Cloud backend parses and queues authenticated, device-bound Shortcut commands.
 - The dashboard shows Pending on Device until Shortcut completion is confirmed.
 - Only mark Completed after a confirmed Shortcut result.
 - Use device enrolment, short-lived authentication and idempotency to prevent unauthorised/duplicate actions.
-- If no device is available, queue the command; do not claim the native note/reminder has been created.
+- If no device is available, queue the command; do not claim the native note, reminder or calendar event has been created.
 
 ## 15. Security and approvals
 
