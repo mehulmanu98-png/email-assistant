@@ -158,7 +158,7 @@ def due_sync_slot_occurrences(
     occurrences = []
     for raw in times:
         value = str(raw).strip()
-        if not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", value):
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
             log.warning("Ignoring invalid mailbox sync time %r", value)
             continue
         hour, minute = map(int, value.split(":"))
