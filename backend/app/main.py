@@ -1054,9 +1054,8 @@ def message_attachment(
 
 
 def _run_email_action_job(job_id: int):
-    """Execute one durable mailbox action with bounded exponential retries."""
+    """Execute one durable mailbox action; failed provider writes remain queued for background retry."""
     import time
-    delays = [0, 3, 10, 30, 90]
     while True:
         db = SessionLocal()
         try:
@@ -1064,11 +1063,10 @@ def _run_email_action_job(job_id: int):
             if not job or job.status in {"succeeded", "failed"}:
                 return
             attempt = int(job.attempt_count or 0) + 1
-            if attempt > len(delays):
-                job.status = "failed"
-                db.commit()
-                return
-            delay = delays[attempt - 1]
+            # Retry forever with capped exponential backoff. Provider outages must
+            # never turn a user's explicit read/star/trash choice into a terminal
+            # failure; the durable dispatcher will pick this job up again.
+            delay = min(30 * (2 ** min(max(attempt - 1, 0), 7)), 3600)
         finally:
             db.close()
         if delay:
@@ -1079,10 +1077,6 @@ def _run_email_action_job(job_id: int):
             if not job or job.status in {"succeeded", "failed"}:
                 return
             attempt = int(job.attempt_count or 0) + 1
-            if attempt > len(delays):
-                job.status = "failed"
-                db.commit()
-                return
             row = db.scalar(select(EmailMessage).where(
                 EmailMessage.id == job.message_id, EmailMessage.user_id == job.user_id
             ))
@@ -1145,7 +1139,8 @@ def _run_email_action_job(job_id: int):
                     # immediate retries. A later app restart or mailbox sync can retry.
                     job.status = "queued"
                     job.attempt_count = attempt
-                    job.next_attempt_at = utcnow() + timedelta(seconds=(delays[attempt] if attempt < len(delays) else 0))
+                    retry_seconds = min(30 * (2 ** min(max(attempt - 1, 0), 7)), 3600)
+                    job.next_attempt_at = utcnow() + timedelta(seconds=retry_seconds)
                     job.last_error = (str(exc).replace("\\n", " ").replace("\\r", " ")[:300]
                                       or type(exc).__name__)
                     db.commit()
