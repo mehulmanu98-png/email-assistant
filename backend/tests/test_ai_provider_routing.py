@@ -2,6 +2,7 @@ from app import ai_enrichment
 
 
 def test_gemini_falls_back_to_groq(monkeypatch):
+    monkeypatch.setattr(ai_enrichment.settings, "email_external_provider_fallback_enabled", True)
     monkeypatch.setattr(ai_enrichment.settings, "gemini_api_key", "gemini-key")
     monkeypatch.setattr(ai_enrichment.settings, "gemini_background_summaries_enabled", True)
     monkeypatch.setattr(ai_enrichment, "_gemini_text", lambda prompt: (_ for _ in ()).throw(RuntimeError("quota 429")))
@@ -13,6 +14,7 @@ def test_gemini_falls_back_to_groq(monkeypatch):
 
 
 def test_groq_failure_falls_back_to_cloudflare(monkeypatch):
+    monkeypatch.setattr(ai_enrichment.settings, "email_external_provider_fallback_enabled", True)
     monkeypatch.setattr(ai_enrichment.settings, "gemini_api_key", "")
     monkeypatch.setattr(ai_enrichment.settings, "gemini_background_summaries_enabled", False)
     monkeypatch.setattr(ai_enrichment, "enabled_external_providers", lambda: ["groq", "cloudflare"])
@@ -29,6 +31,7 @@ def test_groq_failure_falls_back_to_cloudflare(monkeypatch):
 
 
 def test_no_enabled_provider_fails_without_paid_fallback(monkeypatch):
+    monkeypatch.setattr(ai_enrichment.settings, "email_external_provider_fallback_enabled", True)
     monkeypatch.setattr(ai_enrichment.settings, "gemini_api_key", "")
     monkeypatch.setattr(ai_enrichment.settings, "gemini_background_summaries_enabled", False)
     monkeypatch.setattr(ai_enrichment, "enabled_external_providers", lambda: [])
