@@ -1,3 +1,4 @@
+import { shouldHandleSessionExpiry } from "./sessionExpiry.mjs";
 const API = "/api";
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(API + path, {
@@ -6,7 +7,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...options
   });
   const data = await response.json().catch(() => ({ detail: "Unexpected server response" }));
-  if (!response.ok) throw new Error(data.detail || "Request failed");
+  if (!response.ok) {
+    if (shouldHandleSessionExpiry(response.status, path)) {
+      window.dispatchEvent(new Event("email-assistant:session-expired"));
+    }
+    throw new Error(data.detail || "Request failed");
+  }
   return data as T;
 }
 export const api = {
