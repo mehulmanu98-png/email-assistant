@@ -125,9 +125,8 @@ def test_automatic_cleanup_removes_only_expired_unsent_reply_drafts():
     expired_id, boundary_id, sent_id, uncertain_id = (
         expired.id, boundary.id, sent.id, uncertain.id
     )
-    db.close()
-
     deleted = cleanup_expired_reply_drafts(now=now, db_session=db)
+    db.close()
 
     check = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
     remaining_ids = set(check.scalars(select(ReplyDraft.id)).all())
