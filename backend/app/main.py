@@ -328,6 +328,15 @@ def get_user_settings(user: User = Depends(current_user), db: Session = Depends(
         db.add(item)
         db.commit()
         db.refresh(item)
+    else:
+        # Migrate the previous built-in default, but preserve any schedule the user
+        # deliberately customised in Settings.
+        previous_default = ["08:00", "12:00", "17:00"]
+        new_default = [v.strip() for v in settings.auto_sync_times.split(",") if v.strip()]
+        if item.sync_times == previous_default and new_default != previous_default:
+            item.sync_times = new_default
+            db.commit()
+            db.refresh(item)
     return {
         "sync_times": item.sync_times, "timezone": item.timezone,
         "ai_processing_enabled": False, "notifications_enabled": False
