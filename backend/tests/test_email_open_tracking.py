@@ -232,3 +232,38 @@ def test_read_receipts_include_external_and_ambiguous_messages_as_unavailable():
     assert all(item["detected_open_count"] == 0 for item in receipts)
     db.close()
     engine.dispose()
+
+
+
+def test_read_receipts_deduplicate_provider_ids_only_within_same_account():
+    engine, db, user = make_db()
+    first = EmailAccount(user_id=user.id, provider="icloud", email="first@example.com")
+    second = EmailAccount(user_id=user.id, provider="icloud", email="second@example.com")
+    db.add_all([first, second])
+    db.commit()
+    db.refresh(first)
+    db.refresh(second)
+
+    sent = OutboundDraft(
+        user_id=user.id, account_id=first.id, to_json=["first-recipient@example.com"],
+        subject="App send", body="private", status="sent",
+        provider_sent_id="same-provider-id",
+    )
+    external = ExternalSentMessage(
+        user_id=user.id, account_id=second.id, provider_message_id="same-provider-id",
+        thread_key="external-thread", sender=second.email,
+        recipients_json=["second-recipient@example.com"], cc_json=[],
+        subject="External send", body_text="private", body_html="",
+    )
+    db.add_all([sent, external])
+    db.commit()
+
+    receipts = list_read_receipts(user, db)
+    assert {item["kind"] for item in receipts} == {"outbound", "external"}
+    assert {item["recipient"] for item in receipts} == {
+        "first-recipient@example.com", "second-recipient@example.com"
+    }
+    assert all(item["tracking_status"] == "unavailable" for item in receipts)
+    assert all("body" not in item for item in receipts)
+    db.close()
+    engine.dispose()
