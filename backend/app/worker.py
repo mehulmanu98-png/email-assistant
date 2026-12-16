@@ -166,7 +166,7 @@ def due_sync_slot_occurrences(
         for days_back in (1, 0):
             slot_date = (now_local - timedelta(days=days_back)).date()
             scheduled = datetime.combine(slot_date, slot_time, tzinfo=now_local.tzinfo)
-            lateness = now_local - scheduled
+            lateness = _as_utc(now_local) - _as_utc(scheduled)
             if timedelta(0) <= lateness <= max_lateness:
                 occurrences.append((slot_date.isoformat(), value))
     return sorted(set(occurrences))
