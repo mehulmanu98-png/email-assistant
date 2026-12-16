@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select, or_, and_, delete
+from sqlalchemy import select, or_, delete
 from sqlalchemy.exc import IntegrityError
 from .db import SessionLocal, init_db
 from .models import SyncJob, EmailAccount, ScheduleRun, UserSettings, WorkerLease, ReplyDraft, ForwardDraft, OutboundDraft, EmailMessage, ActivityLog, EmailOpenTracking
@@ -84,10 +84,8 @@ def _expired_reply_draft_delete_statement(cutoff):
     """Only delete untouched-by-status, unsent reply drafts older than their original creation time."""
     return delete(ReplyDraft).where(
         ReplyDraft.status == "draft",
-        or_(
-            ReplyDraft.created_at < cutoff,
-            and_(ReplyDraft.created_at.is_(None), ReplyDraft.updated_at < cutoff),
-        ),
+        ReplyDraft.created_at.is_not(None),
+        ReplyDraft.created_at < cutoff,
         ReplyDraft.provider_sent_id.is_(None),
     )
 
