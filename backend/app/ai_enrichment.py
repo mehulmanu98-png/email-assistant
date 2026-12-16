@@ -71,7 +71,7 @@ def _gemini_text(prompt: str) -> str:
 
 
 def _generate_text(prompt: str) -> tuple[str, str]:
-    """Try configured free providers in order; never select paid models or silently bill."""
+    """Use Gemini for email content; external fallbacks require a separate explicit consent flag."""
     failures = []
     if settings.gemini_api_key and settings.gemini_background_summaries_enabled:
         try:
@@ -81,7 +81,7 @@ def _generate_text(prompt: str) -> tuple[str, str]:
             failures.append("gemini: empty response")
         except Exception as exc:
             failures.append(f"gemini: {type(exc).__name__}")
-            log.warning("Gemini unavailable for this task (%s); trying next enabled free provider.", type(exc).__name__)
+            log.warning("Gemini unavailable for this email task (%s).", type(exc).__name__)
 
     if not settings.email_external_provider_fallback_enabled:
         raise RuntimeError(
