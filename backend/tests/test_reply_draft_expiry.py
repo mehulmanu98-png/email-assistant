@@ -135,7 +135,7 @@ def test_automatic_cleanup_removes_only_expired_unsent_reply_drafts():
 
     check = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
     remaining_ids = set(check.scalars(select(ReplyDraft.id)).all())
-    assert deleted == 1
+    assert deleted == 2
     assert expired_id not in remaining_ids
     assert legacy_id not in remaining_ids
     assert {boundary_id, sent_id, uncertain_id}.issubset(remaining_ids)
