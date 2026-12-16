@@ -4,7 +4,7 @@ import re
 import secrets
 import hashlib
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, time as datetime_time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select, or_, delete
@@ -136,6 +136,40 @@ def due_sync_slots(now_local: datetime, times: list[str]) -> list[str]:
         if scheduled <= now_local:
             due.append(value)
     return sorted(set(due))
+
+
+def due_sync_slot_occurrences(
+    now_local: datetime,
+    times: list[str],
+    max_lateness: timedelta = timedelta(hours=14),
+) -> list[tuple[str, str]]:
+    """Return due (local-date, slot) pairs, including recent slots across midnight.
+
+    The 14-hour grace covers the normal overnight gap between the final 20:00
+    slot and the next morning's 08:00 slot. The date is part of the idempotency
+    key so a delayed run cannot silently discard yesterday's final slot or
+    re-enqueue it on every later invocation.
+    """
+    if now_local.tzinfo is None:
+        raise ValueError("now_local must be timezone-aware")
+    if max_lateness < timedelta(0):
+        raise ValueError("max_lateness cannot be negative")
+
+    occurrences = []
+    for raw in times:
+        value = str(raw).strip()
+        if not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", value):
+            log.warning("Ignoring invalid mailbox sync time %r", value)
+            continue
+        hour, minute = map(int, value.split(":"))
+        slot_time = datetime_time(hour, minute)
+        for days_back in (1, 0):
+            slot_date = (now_local - timedelta(days=days_back)).date()
+            scheduled = datetime.combine(slot_date, slot_time, tzinfo=now_local.tzinfo)
+            lateness = now_local - scheduled
+            if timedelta(0) <= lateness <= max_lateness:
+                occurrences.append((slot_date.isoformat(), value))
+    return sorted(set(occurrences))
 
 
 def run_once() -> bool:
@@ -386,8 +420,8 @@ def schedule_due_syncs() -> int:
             except ZoneInfoNotFoundError:
                 log.warning("Invalid timezone for user %s; using configured default.", user_id)
                 now_local = datetime.now(ZoneInfo(settings.timezone))
-            for slot in due_sync_slots(now_local, times):
-                key = f"{user_id}:{now_local.strftime('%Y-%m-%d')}:{slot}"
+            for slot_date, slot in due_sync_slot_occurrences(now_local, times):
+                key = f"{user_id}:{slot_date}:{slot}"
                 if db.scalar(select(ScheduleRun.id).where(ScheduleRun.run_key == key)):
                     continue
                 db.add(ScheduleRun(run_key=key))
