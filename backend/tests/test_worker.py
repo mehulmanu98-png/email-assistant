@@ -1,6 +1,6 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from app.worker import due_sync_slots
+from app.worker import due_sync_slots, due_sync_slot_occurrences
 
 def test_due_slots_include_missed_earlier_schedule_times():
     now = datetime(2026, 11, 16, 11, 42, tzinfo=ZoneInfo("Asia/Kolkata"))
@@ -77,3 +77,34 @@ def test_expired_reply_cleanup_is_strictly_scoped_to_original_created_at():
     assert "updated_at" not in sql
     # No status outside exact 'draft' can be selected by this delete statement.
     assert "status IN" not in sql
+
+
+def test_scheduled_slot_catches_up_across_midnight_with_original_date_key():
+    now = datetime(2026, 12, 17, 0, 33, tzinfo=ZoneInfo("Asia/Kolkata"))
+    assert due_sync_slot_occurrences(now, ["20:00"]) == [("2026-12-16", "20:00")]
+
+
+def test_midnight_catchup_does_not_requeue_slot_after_grace_window():
+    now = datetime(2026, 12, 17, 10, 1, tzinfo=ZoneInfo("Asia/Kolkata"))
+    assert due_sync_slot_occurrences(now, ["20:00"]) == []
+
+
+def test_midnight_catchup_respects_grace_boundary_and_current_day_slots():
+    now = datetime(2026, 12, 17, 8, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+    assert due_sync_slot_occurrences(now, ["20:00", "08:00"]) == [
+        ("2026-12-16", "20:00"),
+        ("2026-12-17", "08:00"),
+    ]
+
+
+def test_midnight_catchup_handles_month_boundary():
+    now = datetime(2027, 1, 1, 0, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+    assert due_sync_slot_occurrences(now, ["20:00"]) == [("2026-12-31", "20:00")]
+
+
+def test_catchup_grace_uses_elapsed_time_across_dst_transition():
+    from datetime import timedelta
+    now = datetime(2026, 3, 8, 3, 30, tzinfo=ZoneInfo("America/New_York"))
+    assert due_sync_slot_occurrences(
+        now, ["13:30"], max_lateness=timedelta(hours=13)
+    ) == [("2026-03-07", "13:30")]
