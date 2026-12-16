@@ -1394,7 +1394,10 @@ def list_read_receipts(user: User = Depends(current_user), db: Session = Depends
         ("forward", ForwardDraft),
     ]
     output = []
-    app_provider_ids = set()
+    # Provider message IDs are scoped to an email account. Keep the account in
+    # the deduplication key so two connected accounts cannot suppress each
+    # other's imported Sent-folder records when IDs happen to collide.
+    app_provider_keys = set()
     event_tracking_ids = []
     candidate_rows = []
     for kind, model in draft_groups:
@@ -1405,13 +1408,18 @@ def list_read_receipts(user: User = Depends(current_user), db: Session = Depends
         ).order_by(desc(model.sent_at), desc(created_column), desc(model.id))).all()
         for draft in drafts:
             row = tracking_by_draft.get((kind, draft.id))
+            if kind == "outbound":
+                account_id = draft.account_id
+            else:
+                source_message = db.get(EmailMessage, draft.message_id)
+                account_id = source_message.account_id if source_message else None
             exact_association = bool(
                 draft.status == "sent" and draft.provider_sent_id and row
                 and row.enabled and row.provider_message_id
                 and row.provider_message_id == draft.provider_sent_id
             )
-            if draft.provider_sent_id:
-                app_provider_ids.add(str(draft.provider_sent_id))
+            if draft.provider_sent_id and account_id is not None:
+                app_provider_keys.add((account_id, str(draft.provider_sent_id)))
             item = {
                 "record_key": f"draft:{kind}:{draft.id}",
                 "tracking_id": row.id if row else None,
@@ -1440,7 +1448,9 @@ def list_read_receipts(user: User = Depends(current_user), db: Session = Depends
         ExternalSentMessage.user_id == user.id
     ).order_by(desc(ExternalSentMessage.sent_at), desc(ExternalSentMessage.id))).all()
     for external in external_rows:
-        if external.provider_message_id and str(external.provider_message_id) in app_provider_ids:
+        if external.provider_message_id and (
+            external.account_id, str(external.provider_message_id)
+        ) in app_provider_keys:
             continue
         output.append({
             "record_key": f"external:{external.id}",

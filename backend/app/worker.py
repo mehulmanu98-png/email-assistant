@@ -90,13 +90,22 @@ def _expired_reply_draft_delete_statement(cutoff):
     )
 
 
-def cleanup_expired_reply_drafts(now: datetime | None = None, retention_days: int = 30) -> int:
-    """Automatically remove only expired unsent ReplyDraft rows; updated_at never extends expiry."""
+def cleanup_expired_reply_drafts(
+    now: datetime | None = None,
+    retention_days: int = 30,
+    db_session=None,
+) -> int:
+    """Automatically remove only expired unsent ReplyDraft rows; updated_at never extends expiry.
+
+    A caller-owned session may be supplied for deterministic tests or orchestration.
+    Production scheduler calls omit it and receive a short-lived SessionLocal session.
+    """
     if retention_days != 30:
         raise ValueError("Reply draft retention is fixed at 30 days.")
     current = now or datetime.now(timezone.utc)
     cutoff = _as_utc(current) - timedelta(days=30)
-    db = SessionLocal()
+    owns_session = db_session is None
+    db = db_session or SessionLocal()
     try:
         result = db.execute(_expired_reply_draft_delete_statement(cutoff))
         deleted = max(0, result.rowcount or 0)
@@ -108,7 +117,8 @@ def cleanup_expired_reply_drafts(now: datetime | None = None, retention_days: in
         db.rollback()
         raise
     finally:
-        db.close()
+        if owns_session:
+            db.close()
 
 
 def due_sync_slots(now_local: datetime, times: list[str]) -> list[str]:
