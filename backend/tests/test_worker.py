@@ -100,3 +100,11 @@ def test_midnight_catchup_respects_grace_boundary_and_current_day_slots():
 def test_midnight_catchup_handles_month_boundary():
     now = datetime(2027, 1, 1, 0, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
     assert due_sync_slot_occurrences(now, ["20:00"]) == [("2026-12-31", "20:00")]
+
+
+def test_catchup_grace_uses_elapsed_time_across_dst_transition():
+    from datetime import timedelta
+    now = datetime(2026, 3, 8, 3, 30, tzinfo=ZoneInfo("America/New_York"))
+    assert due_sync_slot_occurrences(
+        now, ["13:30"], max_lateness=timedelta(hours=13)
+    ) == [("2026-03-07", "13:30")]
