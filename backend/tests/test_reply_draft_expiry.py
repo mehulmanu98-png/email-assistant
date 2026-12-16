@@ -109,6 +109,11 @@ def test_automatic_cleanup_removes_only_expired_unsent_reply_drafts():
         subject="Re: Original subject", body="Exactly at retention boundary",
         status="draft", created_at=now - timedelta(days=30),
     )
+    legacy_missing_created_at = ReplyDraft(
+        user_id=user.id, message_id=message.id, to_json=["sender@example.com"],
+        subject="Re: Original subject", body="Legacy row without created_at",
+        status="draft", created_at=None, updated_at=now - timedelta(days=31),
+    )
     sent = ReplyDraft(
         user_id=user.id, message_id=message.id, to_json=["sender@example.com"],
         subject="Re: Original subject", body="Already sent",
@@ -120,10 +125,10 @@ def test_automatic_cleanup_removes_only_expired_unsent_reply_drafts():
         subject="Re: Original subject", body="Send outcome uncertain",
         status="send_uncertain", created_at=now - timedelta(days=60),
     )
-    db.add_all([expired, boundary, sent, uncertain])
+    db.add_all([expired, boundary, legacy_missing_created_at, sent, uncertain])
     db.commit()
-    expired_id, boundary_id, sent_id, uncertain_id = (
-        expired.id, boundary.id, sent.id, uncertain.id
+    expired_id, boundary_id, legacy_id, sent_id, uncertain_id = (
+        expired.id, boundary.id, legacy_missing_created_at.id, sent.id, uncertain.id
     )
     deleted = cleanup_expired_reply_drafts(now=now, db_session=db)
     db.close()
@@ -132,6 +137,7 @@ def test_automatic_cleanup_removes_only_expired_unsent_reply_drafts():
     remaining_ids = set(check.scalars(select(ReplyDraft.id)).all())
     assert deleted == 1
     assert expired_id not in remaining_ids
+    assert legacy_id not in remaining_ids
     assert {boundary_id, sent_id, uncertain_id}.issubset(remaining_ids)
     check.close()
     engine.dispose()
