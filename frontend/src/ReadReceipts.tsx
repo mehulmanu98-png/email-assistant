@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState} from "react";
-import {Search,RefreshCw,Mail,Clock,MousePointerClick,Send,ShieldCheck,ChevronDown,ChevronRight,ExternalLink} from "lucide-react";
+import {Search,RefreshCw,Mail,Clock,MousePointerClick,Send,ShieldCheck,ChevronDown,ChevronRight} from "lucide-react";
 import {api} from "./api";
 
 type Filter="all"|"active"|"unavailable"|"replies"|"outbound"|"forwards";
