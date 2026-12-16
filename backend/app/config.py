@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     ai_provider: str = "gemini"
     gemini_api_key: str = ""
     gemini_background_summaries_enabled: bool = False
+    # Sending private email content to a non-Gemini provider requires separate explicit consent.
+    email_external_provider_fallback_enabled: bool = False
     gemini_model: str = "gemini-3.8-flash"
     # Additional free-tier providers are opt-in and remain disabled until credentials are configured.
     groq_enabled: bool = False
