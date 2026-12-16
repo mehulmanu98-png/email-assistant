@@ -36,6 +36,8 @@ jobs:
       GOOGLE_CLIENT_ID: ${{ secrets.EMAIL_ASSISTANT_GOOGLE_CLIENT_ID }}
       GOOGLE_CLIENT_SECRET: ${{ secrets.EMAIL_ASSISTANT_GOOGLE_CLIENT_SECRET }}
       AI_PROVIDER: gemini
+      # Private email content must never fall back to non-Gemini providers without separate user consent.
+      EMAIL_EXTERNAL_PROVIDER_FALLBACK_ENABLED: "false"
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_BACKGROUND_SUMMARIES_ENABLED: "true"
       GEMINI_MODEL: gemini-3.8-flash
