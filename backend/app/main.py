@@ -1200,16 +1200,38 @@ def _email_action_retry_dispatcher():
 
 
 def _queue_provider_read_state(background_tasks: BackgroundTasks, row: EmailMessage, db: Session, is_read: bool):
-    # Commit the user's desired state locally first. Provider I/O runs in a
-    # detached worker thread so an IMAP timeout or retry never delays the UI.
-    row.is_read = is_read
-    job = _enqueue_email_action(db, row, "read", is_read)
+    # A conversation is shown as unread if ANY message in its canonical thread
+    # is unread. Keep the local thread state consistent immediately, then sync
+    # every message to the source provider asynchronously.
+    account = db.get(EmailAccount, row.account_id)
+    thread_key = canonical_thread_key(db, account, row) if account else (row.thread_key or row.provider_message_id)
+    candidates = db.scalars(select(EmailMessage).where(
+        EmailMessage.user_id == row.user_id,
+        EmailMessage.account_id == row.account_id,
+        EmailMessage.is_trashed.is_(False),
+    )).all()
+    thread_rows = [
+        item for item in candidates
+        if (canonical_thread_key(db, account, item) if account else (item.thread_key or item.provider_message_id)) == thread_key
+    ]
+    if not thread_rows:
+        thread_rows = [row]
+    jobs = []
+    for item in thread_rows:
+        item.is_read = is_read
+    db.flush()
+    # Commit all local flags before starting any provider network work.
+    db.commit()
+    for item in thread_rows:
+        jobs.append(_enqueue_email_action(db, item, "read", is_read))
     import threading
-    threading.Thread(
-        target=_run_email_action_job, args=(job.id,),
-        name=f"mail-read-sync-{job.id}", daemon=True
-    ).start()
-    return {"is_read": is_read, "provider_sync": "queued", "action_id": job.id}
+    for job in jobs:
+        threading.Thread(
+            target=_run_email_action_job, args=(job.id,),
+            name=f"mail-read-sync-{job.id}", daemon=True
+        ).start()
+    return {"is_read": is_read, "thread_message_count": len(thread_rows),
+            "provider_sync": "queued", "action_ids": [job.id for job in jobs]}
 
 
 def _enqueue_email_action(db: Session, row: EmailMessage, action: str, desired_read: bool | None = None):

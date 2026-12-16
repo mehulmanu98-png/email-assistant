@@ -82,16 +82,17 @@ export default function App(){
  const login=async(email:string,password:string)=>{const authenticated=await api.login(email,password);setSessionNotice("");setUser(authenticated)};
  const openMessage=async(m:any)=>{
   // Select and mark read synchronously in the UI before any network request.
-  const opened={...m,is_read:true};
+  const threadIds=Array.isArray(m.thread_ids)&&m.thread_ids.length?m.thread_ids:[m.id];
+  const opened={...m,is_read:true,unread_count:0};
   setSelected(opened);
   if(!m.is_read){
-   setMessages(rows=>rows.map(x=>x.id===m.id?{...x,is_read:true}:x));
+   setMessages(rows=>rows.map(x=>x.account_id===m.account_id&&x.id===m.id?{...x,is_read:true,unread_count:0}:x));
    // The API commits the local state immediately and queues iCloud write-back.
    // Do not await provider I/O and never roll back the local read state on a
    // provider timeout; the durable action worker owns reconciliation/retries.
-   void api.setReadState(m.id,true).catch(()=>setNotice("Email is marked read in Email Assistant. Its iCloud update is still pending; it will be retried."));
+   void Promise.all(threadIds.map((id:number)=>api.setReadState(id,true))).catch(()=>setNotice("This conversation is marked read in Email Assistant. Its iCloud/Gmail update is still pending and will be retried."));
   }
-  try{const full=await api.message(m.id);setMessages(rows=>rows.map(x=>x.id===m.id?{...x,is_read:true}:x));setSelected({...full,is_read:true,thread_count:m.thread_count||1,thread_ids:m.thread_ids||[m.id]});setDraft(null);setEmailAiHistory([]);setEmailAiResponse("");setEmailAiPrompt("");setForwardDraft(null);return true}catch(err){setNotice(String(err));return false}
+  try{const full=await api.message(m.id);setMessages(rows=>rows.map(x=>x.account_id===m.account_id&&x.id===m.id?{...x,is_read:true,unread_count:0}:x));setSelected({...full,is_read:true,unread_count:0,thread_count:m.thread_count||1,thread_ids:m.thread_ids||[m.id]});setDraft(null);setEmailAiHistory([]);setEmailAiResponse("");setEmailAiPrompt("");setForwardDraft(null);return true}catch(err){setNotice(String(err));return false}
  };
  const prepareReplyFor=async(m:any)=>{if(!await openMessage(m))return;setEmailAiHistory([]);setEmailAiResponse("");setEmailAiPrompt("");try{await prepareReplyDraftFor(m.id)}catch(err){setNotice(err instanceof Error?err.message:String(err))}};
  const watchEmailAction=async(_actionId:number,_label:string)=>{};
