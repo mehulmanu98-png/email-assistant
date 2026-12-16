@@ -7,6 +7,7 @@ from sqlalchemy.pool import StaticPool
 from app.db import Base
 from app.main import create_draft
 from app.models import EmailAccount, EmailMessage, ReplyDraft, User
+from app.worker import cleanup_expired_reply_drafts
 
 
 def make_db():
@@ -89,3 +90,56 @@ def test_recent_edited_reply_draft_is_preserved_on_prepare():
     assert result["body"] == "My carefully edited reply"
     db.close()
     engine.dispose()
+
+
+
+def test_automatic_cleanup_removes_only_expired_unsent_reply_drafts():
+    from app.models import ForwardDraft, OutboundDraft
+
+    engine, db, user, message = make_db()
+    now = datetime.now(timezone.utc)
+    expired = ReplyDraft(
+        user_id=user.id, message_id=message.id, to_json=["sender@example.com"],
+        subject="Re: Original subject", body="Expired but edited recently",
+        status="draft", created_at=now - timedelta(days=31),
+        updated_at=now - timedelta(minutes=1),
+    )
+    boundary = ReplyDraft(
+        user_id=user.id, message_id=message.id, to_json=["sender@example.com"],
+        subject="Re: Original subject", body="Exactly at retention boundary",
+        status="draft", created_at=now - timedelta(days=30),
+    )
+    sent = ReplyDraft(
+        user_id=user.id, message_id=message.id, to_json=["sender@example.com"],
+        subject="Re: Original subject", body="Already sent",
+        status="sent", provider_sent_id="provider-sent",
+        created_at=now - timedelta(days=60),
+    )
+    uncertain = ReplyDraft(
+        user_id=user.id, message_id=message.id, to_json=["sender@example.com"],
+        subject="Re: Original subject", body="Send outcome uncertain",
+        status="send_uncertain", created_at=now - timedelta(days=60),
+    )
+    db.add_all([expired, boundary, sent, uncertain])
+    db.commit()
+    expired_id, boundary_id, sent_id, uncertain_id = (
+        expired.id, boundary.id, sent.id, uncertain.id
+    )
+    db.close()
+
+    deleted = cleanup_expired_reply_drafts(now=now)
+
+    check = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
+    remaining_ids = set(check.scalars(select(ReplyDraft.id)).all())
+    assert deleted == 1
+    assert expired_id not in remaining_ids
+    assert {boundary_id, sent_id, uncertain_id}.issubset(remaining_ids)
+    check.close()
+    engine.dispose()
+
+
+def test_reply_cleanup_rejects_nonstandard_retention_period():
+    import pytest
+
+    with pytest.raises(ValueError, match="fixed at 30 days"):
+        cleanup_expired_reply_drafts(retention_days=31)
