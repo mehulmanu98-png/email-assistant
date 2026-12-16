@@ -27,18 +27,18 @@ function toLocalDateTime(value?:string|null){
  const pad=(n:number)=>String(n).padStart(2,"0");
  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
-function Login({onLogin}:{onLogin:(email:string,password:string)=>Promise<void>}){
+function Login({onLogin,notice}:{onLogin:(email:string,password:string)=>Promise<void>;notice?:string}){
  const [email,setEmail]=useState("");const [password,setPassword]=useState("");const [error,setError]=useState("");const [busy,setBusy]=useState(false);
  return <div className="login-page"><form className="login-card" onSubmit={async e=>{e.preventDefault();setBusy(true);setError("");try{await onLogin(email,password)}catch(err){setError(err instanceof Error?err.message:"Sign-in failed")}finally{setBusy(false)}}}>
   <div className="mark big">M</div><h1>Email Assistant</h1><p>Your private email workspace</p>
   <label>Email address</label><input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required/>
   <label>Password</label><input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/>
   <button className="button primary full" disabled={busy}>{busy?"Signing in…":"Sign in"}</button>
-  {error&&<div className="error">{error}</div>}<small className="secure-caption"><Lock size={13}/> Private single-user access</small>
+  {notice&&<div className="error" role="status">{notice}</div>}{error&&<div className="error">{error}</div>}<small className="secure-caption"><Lock size={13}/> Private single-user access</small>
  </form></div>;
 }
 export default function App(){
- const [user,setUser]=useState<any>(null),[view,setView]=useState<View>("Inbox");
+ const [user,setUser]=useState<any>(null),[view,setView]=useState<View>("Inbox"),[sessionNotice,setSessionNotice]=useState("");
  const [messages,setMessages]=useState<any[]>([]),[accounts,setAccounts]=useState<any[]>([]),[blockedSenders,setBlockedSenders]=useState<any[]>([]),[followups,setFollowups]=useState<any[]>([]),[tasks,setTasks]=useState<any[]>([]),[syncJobs,setSyncJobs]=useState<any[]>([]),[settingsData,setSettingsData]=useState<any>({sync_times:["08:00","12:00","17:00"],timezone:"Asia/Kolkata"}),[syncTimesText,setSyncTimesText]=useState("08:00, 12:00, 17:00");
  const [selected,setSelected]=useState<any>(null),[search,setSearch]=useState(""),[debouncedSearch,setDebouncedSearch]=useState(""),[notice,setNoticeState]=useState(""),[activityLogs,setActivityLogs]=useState<any[]>([]),[busy,setBusy]=useState(false),[inboxFilter,setInboxFilter]=useState<"all"|"unread"|"starred"|"sent"|"trash">("all"),[blockTarget,setBlockTarget]=useState<any>(null);
  const [showCompose,setShowCompose]=useState(false),[composeBusy,setComposeBusy]=useState(false),[outboundDraft,setOutboundDraft]=useState<any>(null),[savedOutboundDrafts,setSavedOutboundDrafts]=useState<any[]>([]),[sentItems,setSentItems]=useState<any[]>([]);
@@ -74,11 +74,12 @@ export default function App(){
  },[]);
  useEffect(()=>{const timer=window.setTimeout(()=>setDebouncedSearch(search),400);return()=>window.clearTimeout(timer)},[search]);
  useEffect(()=>{api.me().then(setUser).catch(()=>setUser(false))},[]);
+ useEffect(()=>{const onSessionExpired=()=>{setSessionNotice("Your session has expired. Sign in again to continue; your saved drafts remain unchanged.");setUser(false);setSelected(null);setDraft(null);setForwardDraft(null);};window.addEventListener("email-assistant:session-expired",onSessionExpired);return()=>window.removeEventListener("email-assistant:session-expired",onSessionExpired)},[]);
  useEffect(()=>{if(user)refresh()},[user,refresh]);
  useEffect(()=>{if(user)loadMessages()},[user,loadMessages]);
  useEffect(()=>{if(!user||!sentItems.some((item:any)=>["queued","sending"].includes(item.status)))return;const timer=window.setInterval(async()=>{try{const latest=await api.sentItems();setSentItems(latest);const currentReply=latest.find((item:any)=>item.kind==="reply"&&item.draft_id===draft?.id);if(currentReply)setDraft((current:any)=>current?.id===currentReply.draft_id?{...current,status:currentReply.status}:current);if(selected?.id){const thread=await api.thread(selected.id);setFullThread(thread.messages||[]);setFullThreadStatus(thread)}}catch{}},8000);return()=>window.clearInterval(timer)},[user,sentItems,selected?.id,draft?.id]);
  useEffect(()=>{if(!selected){setThreadLink(null);setAttachments([]);setThreadAttachments([]);setShowAttachments(false);setPreviewAttachment(null);setAttachmentSummary("");setFullThread([]);setFullThreadStatus(null);setShowFullThread(false);setShowThreadSummary(false);return;}let current=true;setThreadLink(null);setAttachments([]);setShowAttachments(false);setPreviewAttachment(null);setShowThreadLinker(false);setFullThread([]);setFullThreadStatus(null);setShowFullThread(true);setShowThreadSummary(false);setShowOlderThreadMessages(false);setExpandedThreadMessageId(selected.id);setAttachmentSummary(selected.attachment_summary||"");api.thread(selected.id).then(async result=>{const threadMessages=result.messages?.length?result.messages:[selected];const chronological=threadMessages.slice().sort((a:any,b:any)=>new Date(a.received_at||0).getTime()-new Date(b.received_at||0).getTime());if(current){setFullThread(chronological);setFullThreadStatus(result);setExpandedThreadMessageId(chronological[chronological.length-1]?.id??selected.id)}const candidates=threadMessages.filter((item:any)=>item.has_attachments||item.id===selected.id).slice(-30);const groups=await Promise.all(candidates.map(async(item:any)=>{try{const response=await api.attachments(item.id);return(response.attachments||[]).map((file:any)=>({...file,message_id:item.id,message_sender:item.sender,message_received_at:item.received_at}))}catch{return[]}}));if(current){const allFiles=groups.flat();setThreadAttachments(allFiles);const selectedFiles=allFiles.filter((file:any)=>file.message_id===selected.id);setAttachments(selectedFiles);setShowAttachments(true)}}).catch(async err=>{if(current){setFullThread([selected]);setFullThreadStatus(null);try{const response=await api.attachments(selected.id);const files=(response.attachments||[]).map((file:any)=>({...file,message_id:selected.id,message_sender:selected.sender,message_received_at:selected.received_at}));setAttachments(files);setThreadAttachments(files)}catch{setAttachments([]);setThreadAttachments([])}setShowAttachments(true);setNotice(err instanceof Error?err.message:"Could not load the complete email thread")}});api.emailThreadLink(selected.id).then(link=>{if(current)setThreadLink(link)}).catch(err=>{if(current)setNotice(err instanceof Error?err.message:"Could not load conversation link")});return()=>{current=false}},[selected?.id]);
- const login=async(email:string,password:string)=>setUser(await api.login(email,password));
+ const login=async(email:string,password:string)=>{const authenticated=await api.login(email,password);setSessionNotice("");setUser(authenticated)};
  const openMessage=async(m:any)=>{
   // Select and mark read synchronously in the UI before any network request.
   const opened={...m,is_read:true};
@@ -175,7 +176,7 @@ export default function App(){
  const saveDraft=async()=>{if(!draft)return;try{setDraft(await api.saveDraft(draft.id,draft));setNotice("Internal draft saved.")}catch(err){setNotice(String(err))}};
  const sendDraft=async()=>{if(!draft||["sent","queued","sending","send_uncertain"].includes(draft.status))return;try{const saved=await api.saveDraft(draft.id,draft);setDraft(saved);const result=await api.sendDraft(saved.id,saved.updated_at);setDraft({...saved,status:result.status||"queued"});setNotice(result.status==="queued"?"Reply queued. It will appear in Sent as QUEUED and in this conversation immediately; the status changes to SENT when iCloud accepts it.":"The provider did not confirm acceptance.");await refresh();if(selected?.id){const thread=await api.thread(selected.id);const chronological=(thread.messages||[]).slice().sort((a:any,b:any)=>new Date(a.received_at||0).getTime()-new Date(b.received_at||0).getTime());setFullThread(chronological);setFullThreadStatus(thread);setShowOlderThreadMessages(false);setExpandedThreadMessageId(chronological[chronological.length-1]?.id??null)}}catch(err){setNotice(err instanceof Error?err.message:String(err));}};
  if(user===null)return <div className="splash">Loading private workspace…</div>;
- if(user===false)return <Login onLogin={login}/>;
+ if(user===false)return <Login onLogin={login} notice={sessionNotice}/>;
  const active=tasks.filter(t=>["queued","in_progress"].includes(t.status));
  const waiting=tasks.filter(t=>t.status==="waiting_for_user").length;
  const unread=messages.filter(m=>!m.is_read).length;
