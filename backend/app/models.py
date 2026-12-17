@@ -329,7 +329,7 @@ class WorkerLease(Base):
 
 
 class EmailActionJob(Base):
-    """Durable provider-side mailbox action with bounded automatic retries."""
+    """Durable provider-side mailbox action with background retries."""
     __tablename__ = "email_action_jobs"
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
