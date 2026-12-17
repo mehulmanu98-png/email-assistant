@@ -11,8 +11,8 @@ from sqlalchemy import select, or_, delete
 from sqlalchemy.exc import IntegrityError
 from .db import SessionLocal, init_db
 from .models import SyncJob, EmailAccount, ScheduleRun, UserSettings, WorkerLease, ReplyDraft, ForwardDraft, OutboundDraft, EmailMessage, ActivityLog, EmailOpenTracking
-from .providers import sync_icloud, sync_icloud_sent, send_icloud, send_icloud_forward
-from .gmail import sync_gmail, sync_gmail_sent, send_gmail, send_gmail_forward
+from .providers import sync_icloud, sync_icloud_sent, sync_icloud_trash, send_icloud, send_icloud_forward
+from .gmail import sync_gmail, sync_gmail_sent, sync_gmail_trash, send_gmail, send_gmail_forward
 from .conversation_sync import append_linked_email_messages
 from .config import settings
 from .ai_enrichment import enrich_synced_messages
@@ -162,9 +162,11 @@ def run_once() -> bool:
         try:
             if account.provider == "icloud":
                 count = sync_icloud(db, account)
+                trash_count = sync_icloud_trash(db, account)
                 sent_count = sync_icloud_sent(db, account)
             elif account.provider == "gmail":
                 count = sync_gmail(db, account, settings.max_messages_per_sync)
+                trash_count = sync_gmail_trash(db, account)
                 sent_count = sync_gmail_sent(db, account)
             else:
                 raise RuntimeError("Unsupported provider.")
@@ -172,7 +174,7 @@ def run_once() -> bool:
             enrichment = enrich_synced_messages(db, account, batch_size=10)
             job.status = "completed"
             job.details = (
-                f"Imported {count} inbox messages and {sent_count} external sent messages; appended {linked_updates} new message(s) "
+                f"Imported {count} inbox messages, reconciled {trash_count} Trash messages, and imported {sent_count} external sent messages; appended {linked_updates} new message(s) "
                 f"to linked conversations; AI summaries processed {enrichment.get('processed', 0)}, "
                 f"failed {enrichment.get('failed', 0)}."
                 + (f" AI skipped: {enrichment['skipped']}." if enrichment.get("skipped") else "")
