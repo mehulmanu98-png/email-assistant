@@ -108,3 +108,22 @@ def test_catchup_grace_uses_elapsed_time_across_dst_transition():
     assert due_sync_slot_occurrences(
         now, ["13:30"], max_lateness=timedelta(hours=13)
     ) == [("2026-03-07", "13:30")]
+
+
+def test_sync_job_outcome_log_contains_operational_metadata_only(caplog):
+    from types import SimpleNamespace
+    from app.worker import _log_sync_job_outcome
+
+    job = SimpleNamespace(id=17, account_id=23, status="completed", attempt_count=2)
+    account = SimpleNamespace(provider="gmail")
+
+    with caplog.at_level("INFO", logger="email-assistant-worker"):
+        _log_sync_job_outcome(job, account)
+
+    assert "job_id=17" in caplog.text
+    assert "account_id=23" in caplog.text
+    assert "provider=gmail" in caplog.text
+    assert "status=completed" in caplog.text
+    assert "attempt=2" in caplog.text
+    assert "subject" not in caplog.text.lower()
+    assert "body" not in caplog.text.lower()
