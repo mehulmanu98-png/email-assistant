@@ -40,7 +40,7 @@ def _gemini_text(prompt: str) -> str:
                 "https://generativelanguage.googleapis.com/v1beta/interactions",
                 headers=headers,
                 json=body,
-                timeout=90.0,
+                timeout=60.0,
             )
             _last_gemini_request_at = time.monotonic()
             if response.status_code == 429:
