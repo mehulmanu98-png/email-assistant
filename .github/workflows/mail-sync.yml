@@ -56,7 +56,9 @@ jobs:
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Configure NEON_DATABASE_URL and EMAIL_ASSISTANT_FIELD_KEY in repository Actions secrets to enable mailbox processing."
           else
-            if { [[ -n "${GOOGLE_CLIENT_ID}" ]] && [[ -z "${GOOGLE_CLIENT_SECRET}" ]]; } || { [[ -z "${GOOGLE_CLIENT_ID}" ]] && [[ -n "${GOOGLE_CLIENT_SECRET}" ]]; }; then
+            if [[ -z "${GOOGLE_CLIENT_ID}" && -z "${GOOGLE_CLIENT_SECRET}" ]]; then
+              echo "::warning::Gmail OAuth client credentials are not configured; Gmail access-token refresh is unavailable. iCloud mailbox jobs can still run."
+            elif [[ -z "${GOOGLE_CLIENT_ID}" || -z "${GOOGLE_CLIENT_SECRET}" ]]; then
               echo "::error::Both Gmail OAuth secrets must be configured together."
               exit 1
             fi
