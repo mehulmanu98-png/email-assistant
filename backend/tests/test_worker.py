@@ -127,3 +127,14 @@ def test_sync_job_outcome_log_contains_operational_metadata_only(caplog):
     assert "attempt=2" in caplog.text
     assert "subject" not in caplog.text.lower()
     assert "body" not in caplog.text.lower()
+
+
+
+def test_scheduled_worker_lease_exceeds_workflow_timeout():
+    from app.worker import SCHEDULED_RUN_TIMEOUT_MINUTES, WORKER_LEASE_MINUTES
+
+    # The lease must outlive the Actions job timeout so a slow but active
+    # scheduled batch cannot be overlapped by another runner.
+    assert SCHEDULED_RUN_TIMEOUT_MINUTES == 25
+    assert WORKER_LEASE_MINUTES > SCHEDULED_RUN_TIMEOUT_MINUTES
+    assert WORKER_LEASE_MINUTES == 30
