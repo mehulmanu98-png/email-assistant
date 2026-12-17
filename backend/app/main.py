@@ -1226,12 +1226,8 @@ def _queue_provider_read_state(background_tasks: BackgroundTasks, row: EmailMess
     db.commit()
     for item in thread_rows:
         jobs.append(_enqueue_email_action(db, item, "read", is_read))
-    import threading
-    for job in jobs:
-        threading.Thread(
-            target=_run_email_action_job, args=(job.id,),
-            name=f"mail-read-sync-{job.id}", daemon=True
-        ).start()
+    # The single durable dispatcher claims queued jobs atomically; do not
+    # launch a second worker here, which could race the dispatcher.
     return {"is_read": is_read, "thread_message_count": len(thread_rows),
             "provider_sync": "queued", "action_ids": [job.id for job in jobs]}
 
@@ -1289,7 +1285,6 @@ def delete_message(message_id: int, background_tasks: BackgroundTasks, user: Use
         raise HTTPException(404, "Email not found")
     row.is_trashed = True
     job = _enqueue_email_action(db, row, "trash")
-    background_tasks.add_task(_run_email_action_job, job.id)
     return {"trashed": True, "provider_sync": "queued", "action_id": job.id}
 
 
@@ -1303,7 +1298,6 @@ def update_starred_state(message_id: int, data: ReadStateIn, background_tasks: B
         raise HTTPException(404, "Email not found")
     row.is_starred = data.is_read
     job = _enqueue_email_action(db, row, "star", data.is_read)
-    background_tasks.add_task(_run_email_action_job, job.id)
     return {"is_starred": row.is_starred, "provider_sync": "queued", "action_id": job.id}
 
 
