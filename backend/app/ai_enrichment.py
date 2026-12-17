@@ -14,6 +14,11 @@ from .gmail import list_gmail_attachments, get_gmail_attachment
 from .ai_providers import enabled_external_providers, generate_with_external_provider, ProviderUnavailable
 
 log = logging.getLogger("email-assistant-ai-enrichment")
+
+
+class GeminiBatchStop(RuntimeError):
+    """Stop this mailbox enrichment batch after a provider-wide transient failure or quota response."""
+
 MAX_EMAIL_CHARS = 18000
 MAX_ATTACHMENT_CHARS = 30000
 MAX_ATTACHMENTS_PER_EMAIL = 8
@@ -45,12 +50,12 @@ def _gemini_text(prompt: str) -> str:
             _last_gemini_request_at = time.monotonic()
             if response.status_code == 429:
                 # A 429 may represent the daily quota, so never retry it and burn more quota.
-                raise RuntimeError(f"Gemini API HTTP 429; stopping this batch to protect Free Tier quota: {response.text[:400]}")
+                raise GeminiBatchStop("Gemini API HTTP 429; stopping this enrichment batch to protect quota.")
             if response.status_code in (500, 502, 503, 504):
                 if attempt < 2:
                     time.sleep(2 ** (attempt + 1))
                     continue
-                raise RuntimeError(f"Gemini API temporary HTTP {response.status_code}: {response.text[:400]}")
+                raise GeminiBatchStop(f"Gemini API temporary HTTP {response.status_code}; stopping this enrichment batch.")
             if response.is_error:
                 raise RuntimeError(f"Gemini API HTTP {response.status_code}: {response.text[:500]}")
             payload = response.json()
@@ -59,7 +64,7 @@ def _gemini_text(prompt: str) -> str:
             if attempt < 2:
                 time.sleep(2 ** (attempt + 1))
                 continue
-            raise RuntimeError(f"Gemini API request failed after retries ({type(exc).__name__})") from exc
+            raise GeminiBatchStop(f"Gemini API request failed after retries ({type(exc).__name__}); stopping this enrichment batch.") from exc
     if payload is None:
         raise RuntimeError("Gemini API request failed after retries")
     parts = [
@@ -79,6 +84,11 @@ def _generate_text(prompt: str) -> tuple[str, str]:
             if result:
                 return result, "gemini"
             failures.append("gemini: empty response")
+        except GeminiBatchStop as exc:
+            failures.append(f"gemini: {type(exc).__name__}")
+            log.warning("Gemini batch stopped for this mailbox (%s).", type(exc).__name__)
+            if not settings.email_external_provider_fallback_enabled:
+                raise
         except Exception as exc:
             failures.append(f"gemini: {type(exc).__name__}")
             log.warning("Gemini unavailable for this email task (%s).", type(exc).__name__)
@@ -212,7 +222,7 @@ def enrich_synced_messages(db, account: EmailAccount, batch_size: int = 20) -> d
             ))
             db.commit()
             log.warning("Background email enrichment failed for message %s (%s): %s", message_id, type(exc).__name__, str(exc)[:500])
-            if "HTTP 429" in str(exc):
-                log.warning("Stopping AI enrichment batch after Gemini rate limit; no further requests will be made in this run.")
+            if isinstance(exc, GeminiBatchStop):
+                log.warning("Stopping AI enrichment batch after a Gemini provider-wide failure; remaining messages will wait for the next scheduled run.")
                 break
     return {"processed": processed, "failed": failed, "remaining": max(0, len(rows) - processed - failed)}
