@@ -146,8 +146,12 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
                         latest_read_job.status = "queued"
                         latest_read_job.next_attempt_at = datetime.now(timezone.utc)
                 else:
-                    # Once the provider write-back succeeded, later changes made
-                    # directly in Apple Mail can flow back into Email Assistant.
+                    latest_trash_job = db.scalar(select(EmailActionJob).where(
+                        EmailActionJob.message_id == existing.id,
+                        EmailActionJob.action == "trash",
+                    ).order_by(EmailActionJob.id.desc()).limit(1))
+                    if not latest_trash_job or latest_trash_job.status == "succeeded":
+                        existing.is_trashed = False
                     existing.is_read = is_read
                 # Backfill the original HTML alternative for older messages.
                 if not existing.body_html:
@@ -194,6 +198,64 @@ def sync_icloud(db: Session, account: EmailAccount) -> int:
             client.logout()
         except Exception:
             pass
+
+def sync_icloud_trash(db: Session, account: EmailAccount, days: int = 90) -> int:
+    """Reconcile locally stored messages against iCloud's Trash folder."""
+    client, _ = _connect(account)
+    changed = 0
+    try:
+        status, folders = client.list()
+        if status != "OK":
+            raise RuntimeError("Could not list iCloud folders for Trash reconciliation.")
+        candidates = []
+        for row in folders or []:
+            value = row.decode(errors="replace") if isinstance(row, bytes) else str(row)
+            names = re.findall(r'"([^"]+)"', value)
+            if names and re.search(r"(trash|deleted)", names[-1], re.I):
+                candidates.append(names[-1])
+        if not candidates:
+            raise RuntimeError("Could not identify the iCloud Trash folder.")
+        status, _ = client.select('"' + candidates[0].replace('"', "") + '"', readonly=True)
+        if status != "OK":
+            raise RuntimeError("iCloud Trash folder could not be opened.")
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%d-%b-%Y")
+        status, data = client.uid("SEARCH", None, "SINCE", since)
+        if status != "OK":
+            raise RuntimeError("iCloud Trash search failed.")
+        for uid in (data[0] or b"").split():
+            status, payload = client.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
+            if status != "OK" or not payload:
+                continue
+            raw = next((item[1] for item in payload if isinstance(item, tuple)), b"")
+            if not raw:
+                continue
+            message_id = (email.message_from_bytes(raw).get("Message-ID") or "").strip()
+            if not message_id:
+                continue
+            existing = db.scalar(select(StoredMessage).where(
+                StoredMessage.account_id == account.id,
+                StoredMessage.provider_message_id == message_id
+            ))
+            if existing and not existing.is_trashed:
+                existing.is_trashed = True
+                changed += 1
+            if existing:
+                jobs = db.scalars(select(EmailActionJob).where(
+                    EmailActionJob.message_id == existing.id,
+                    EmailActionJob.action == "trash",
+                    EmailActionJob.status.in_(["queued", "running"]),
+                )).all()
+                for job in jobs:
+                    job.status = "succeeded"
+                    job.last_error = ""
+        db.commit()
+        return changed
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+
 
 def sync_icloud_sent(db: Session, account: EmailAccount, limit: int = 300) -> int:
     """Import messages sent outside the assistant from iCloud's Sent Messages folder."""
