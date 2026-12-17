@@ -172,6 +172,18 @@ def due_sync_slot_occurrences(
     return sorted(set(occurrences))
 
 
+def _log_sync_job_outcome(job: SyncJob, account: EmailAccount | None) -> None:
+    """Log operational outcome identifiers only; never include mailbox content."""
+    log.info(
+        "Mailbox sync job outcome job_id=%s account_id=%s provider=%s status=%s attempt=%s",
+        job.id,
+        job.account_id,
+        getattr(account, "provider", "unknown"),
+        job.status,
+        job.attempt_count or 0,
+    )
+
+
 def run_once() -> bool:
     db = SessionLocal()
     try:
@@ -192,6 +204,7 @@ def run_once() -> bool:
             db.add(ActivityLog(user_id=job.user_id, category="mailbox_sync", severity="error",
                                message=f"Mailbox sync job #{job.id} failed: account is disconnected."))
             db.commit()
+            _log_sync_job_outcome(job, account)
             return True
         try:
             if account.provider == "icloud":
@@ -230,6 +243,7 @@ def run_once() -> bool:
             message=f"Mailbox sync job #{job.id} {job.status}: {job.details}",
         ))
         db.commit()
+        _log_sync_job_outcome(job, account)
         return True
     finally:
         db.close()
