@@ -21,7 +21,9 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("email-assistant-worker")
 MAX_SYNC_ATTEMPTS = 3
 WORKER_LEASE_NAME = "mailbox-sync"
-WORKER_LEASE_MINUTES = 20
+# Keep the database lease beyond GitHub Actions' 25-minute scheduled-job timeout.
+SCHEDULED_RUN_TIMEOUT_MINUTES = 25
+WORKER_LEASE_MINUTES = SCHEDULED_RUN_TIMEOUT_MINUTES + 5
 
 
 def _as_utc(value: datetime) -> datetime:
