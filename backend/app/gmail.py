@@ -7,7 +7,7 @@ from email.utils import make_msgid
 import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from .models import EmailAccount, EmailMessage as StoredMessage
+from .models import EmailAccount, EmailMessage as StoredMessage, EmailActionJob
 from .security import get_fernet
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -156,8 +156,12 @@ def sync_gmail(db: Session, account: EmailAccount, limit: int = 500) -> int:
         data = gmail_request(db, account, "GET", "/messages/" + provider_id, params={"format": "full"})
         parsed = parse_gmail_message(data.get("payload") or {})
         if existing:
-            # Provider labels are authoritative during sync. This keeps read
-            # state consistent when messages are read or unread in Gmail.
+            latest_trash_job = db.scalar(select(EmailActionJob).where(
+                EmailActionJob.message_id == existing.id,
+                EmailActionJob.action == "trash",
+            ).order_by(EmailActionJob.id.desc()).limit(1))
+            if not latest_trash_job or latest_trash_job.status == "succeeded":
+                existing.is_trashed = "INBOX" not in data.get("labelIds", []) or "TRASH" in data.get("labelIds", [])
             existing.is_read = ("UNREAD" not in data.get("labelIds", []))
             # Backfill HTML only for older messages that predate rich rendering.
             if not existing.body_html:
@@ -188,6 +192,38 @@ def sync_gmail(db: Session, account: EmailAccount, limit: int = 500) -> int:
     account.connection_status = "connected"
     db.commit()
     return imported
+
+def sync_gmail_trash(db: Session, account: EmailAccount, days: int = 90, limit: int = 500) -> int:
+    """Reconcile stored messages against Gmail's Trash label."""
+    from .models import EmailActionJob
+    after = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp())
+    data = gmail_request(db, account, "GET", "/messages",
+                         params={"q": f"in:trash after:{after}", "maxResults": min(limit, 500)})
+    changed = 0
+    for item in data.get("messages", []):
+        provider_id = item.get("id")
+        if not provider_id:
+            continue
+        existing = db.scalar(select(StoredMessage).where(
+            StoredMessage.account_id == account.id,
+            StoredMessage.provider_message_id == provider_id
+        ))
+        if not existing:
+            continue
+        if not existing.is_trashed:
+            existing.is_trashed = True
+            changed += 1
+        jobs = db.scalars(select(EmailActionJob).where(
+            EmailActionJob.message_id == existing.id,
+            EmailActionJob.action == "trash",
+            EmailActionJob.status.in_(["queued", "running"]),
+        )).all()
+        for job in jobs:
+            job.status = "succeeded"
+            job.last_error = ""
+    db.commit()
+    return changed
+
 
 def sync_gmail_sent(db: Session, account: EmailAccount, limit: int = 300) -> int:
     """Import messages from Gmail's Sent label, including mail sent by other clients."""
