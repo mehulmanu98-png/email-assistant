@@ -1066,7 +1066,7 @@ def _run_email_action_job(job_id: int):
             # Retry forever with capped exponential backoff. Provider outages must
             # never turn a user's explicit read/star/trash choice into a terminal
             # failure; the durable dispatcher will pick this job up again.
-            delay = min(30 * (2 ** min(max(attempt - 1, 0), 7)), 3600)
+            delay = 0 if attempt == 1 else min(30 * (2 ** min(max(attempt - 2, 0), 7)), 3600)
         finally:
             db.close()
         if delay:
@@ -1147,8 +1147,6 @@ def _run_email_action_job(job_id: int):
             except Exception:
                 db.rollback()
             logger.warning("Mailbox action job %s attempt %s failed: %s", job_id, attempt, type(exc).__name__)
-            if attempt >= len(delays):
-                return
         finally:
             db.close()
 
