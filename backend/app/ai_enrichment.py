@@ -205,7 +205,11 @@ def _attachment_text(db, account: EmailAccount, message: EmailMessage) -> tuple[
 def enrich_synced_messages(db, account: EmailAccount, batch_size: int = 20) -> dict:
     """Create missing email and attachment summaries after mailbox sync; never sends or modifies mail."""
     has_gemini = bool(settings.gemini_api_key and settings.gemini_background_summaries_enabled)
-    has_external = bool(enabled_external_providers())
+    # Configured provider credentials do not authorize processing private mailbox content.
+    has_external = bool(
+        settings.email_external_provider_fallback_enabled
+        and enabled_external_providers()
+    )
     if not has_gemini and not has_external:
         return {"processed": 0, "failed": 0, "skipped": "No free AI provider is enabled and configured"}
     rows = db.scalars(
