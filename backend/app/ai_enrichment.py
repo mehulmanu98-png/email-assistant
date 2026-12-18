@@ -33,9 +33,11 @@ def _retry_after_seconds(value: str, *, now: datetime | None = None) -> float | 
     value = (value or "").strip()
     if not value:
         return None
-    try:
-        seconds = float(value)
-    except ValueError:
+    if value.isascii() and value.isdigit():
+        seconds = int(value)
+    else:
+        # RFC delta-seconds is one or more digits; decimals and signed values
+        # are not valid delta-seconds and must not be treated as numeric delays.
         try:
             retry_at = parsedate_to_datetime(value)
         except (TypeError, ValueError, OverflowError):

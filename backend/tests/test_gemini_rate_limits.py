@@ -126,3 +126,13 @@ def test_gemini_http_error_does_not_expose_provider_response_body(monkeypatch):
 
     assert "HTTP 400" in str(exc_info.value)
     assert marker not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("header", ["2.5", "+2", "-1", "1e1", "NaN", "Infinity"])
+def test_retry_after_rejects_non_rfc_delta_seconds(header):
+    assert enrichment._retry_after_seconds(header) is None
+
+
+@pytest.mark.parametrize("header, expected", [("0", 0.0), ("2", 2.0), ("30", 30.0)])
+def test_retry_after_accepts_integer_delta_seconds(header, expected):
+    assert enrichment._retry_after_seconds(header) == expected
