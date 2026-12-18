@@ -59,7 +59,8 @@ def _gemini_text(prompt: str) -> str:
                 except (TypeError, ValueError):
                     retry_seconds = None
                 if (
-                    not rate_limit_retried
+                    attempt < 2
+                    and not rate_limit_retried
                     and retry_seconds is not None
                     and 0 <= retry_seconds <= 30
                 ):
