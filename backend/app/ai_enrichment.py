@@ -265,7 +265,7 @@ def enrich_synced_messages(db, account: EmailAccount, batch_size: int = 20) -> d
                 message=f"Automatic summary generation failed for email record #{message_id} ({type(exc).__name__}).",
             ))
             db.commit()
-            log.warning("Background email enrichment failed for message %s (%s): %s", message_id, type(exc).__name__, str(exc)[:500])
+            log.warning("Background email enrichment failed for message %s (%s).", message_id, type(exc).__name__)
             if isinstance(exc, GeminiBatchStop):
                 log.warning("Stopping AI enrichment batch after a Gemini provider-wide failure; remaining messages will wait for the next scheduled run.")
                 break
