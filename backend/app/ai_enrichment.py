@@ -3,6 +3,8 @@ import io
 import logging
 import re
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 import httpx
 from sqlalchemy import select
@@ -24,6 +26,29 @@ MAX_ATTACHMENT_CHARS = 30000
 MAX_ATTACHMENTS_PER_EMAIL = 8
 MIN_GEMINI_REQUEST_INTERVAL_SECONDS = 13
 _last_gemini_request_at = 0.0
+
+
+def _retry_after_seconds(value: str, *, now: datetime | None = None) -> float | None:
+    """Parse Retry-After delta-seconds or an RFC HTTP-date; reject unsafe values."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at.tzinfo is None:
+            return None
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            return None
+        seconds = (retry_at - current).total_seconds()
+    if not 0 <= seconds <= 30:
+        return None
+    return seconds
 
 
 def _gemini_text(prompt: str) -> str:
@@ -53,16 +78,12 @@ def _gemini_text(prompt: str) -> str:
                 # Only retry when the provider explicitly supplies a short Retry-After.
                 # Long/missing delays may represent daily quota exhaustion; defer those
                 # messages to a later scheduled batch instead of consuming more quota.
-                retry_after = response.headers.get("Retry-After", "").strip()
-                try:
-                    retry_seconds = float(retry_after)
-                except (TypeError, ValueError):
-                    retry_seconds = None
+                retry_after = response.headers.get("Retry-After", "")
+                retry_seconds = _retry_after_seconds(retry_after)
                 if (
                     attempt < 2
                     and not rate_limit_retried
                     and retry_seconds is not None
-                    and 0 <= retry_seconds <= 30
                 ):
                     rate_limit_retried = True
                     time.sleep(max(retry_seconds, MIN_GEMINI_REQUEST_INTERVAL_SECONDS))
