@@ -1,5 +1,7 @@
 import httpx
 import pytest
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import app.ai_enrichment as enrichment
 
@@ -82,3 +84,28 @@ def test_gemini_429_on_final_attempt_stops_batch_without_falling_through(monkeyp
 
     with pytest.raises(enrichment.GeminiBatchStop, match="HTTP 429"):
         enrichment._gemini_text("test prompt")
+
+
+def test_retry_after_accepts_future_http_date_within_bound():
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    header = format_datetime(now + timedelta(seconds=20), usegmt=True)
+
+    assert enrichment._retry_after_seconds(header, now=now) == 20
+
+
+def test_retry_after_rejects_expired_http_date():
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    header = format_datetime(now - timedelta(seconds=1), usegmt=True)
+
+    assert enrichment._retry_after_seconds(header, now=now) is None
+
+
+@pytest.mark.parametrize("header", [
+    "not-a-date",
+    "Fri, 18 Dec 2026 12:00:20",  # HTTP-date must include its timezone.
+    "Fri, 18 Dec 2026 12:00:31 GMT",
+])
+def test_retry_after_rejects_invalid_or_excessive_http_date(header):
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+
+    assert enrichment._retry_after_seconds(header, now=now) is None
