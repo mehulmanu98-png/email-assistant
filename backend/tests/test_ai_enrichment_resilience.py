@@ -6,6 +6,7 @@ from app import ai_enrichment
 class FakeResponse:
     def __init__(self, status_code):
         self.status_code = status_code
+        self.headers = {}
         self.is_error = status_code >= 400
         self.text = "provider diagnostic body must not be copied into logs"
 
