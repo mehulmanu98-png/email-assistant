@@ -1,0 +1,70 @@
+import httpx
+import pytest
+
+import app.ai_enrichment as enrichment
+
+
+URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+
+
+def _response(status: int, *, headers=None, payload=None):
+    return httpx.Response(
+        status,
+        headers=headers,
+        json=payload or {},
+        request=httpx.Request("POST", URL),
+    )
+
+
+def _configure(monkeypatch):
+    monkeypatch.setattr(enrichment.settings, "gemini_api_key", "test-only-key")
+    monkeypatch.setattr(enrichment.settings, "gemini_model", "gemini-3.8-flash")
+    monkeypatch.setattr(enrichment, "_last_gemini_request_at", 0.0)
+
+
+def test_gemini_429_retries_once_when_short_retry_after_is_explicit(monkeypatch):
+    _configure(monkeypatch)
+    sleeps = []
+    responses = iter([
+        _response(429, headers={"Retry-After": "2"}),
+        _response(200, payload={"steps": [{
+            "type": "model_output",
+            "content": [{"type": "text", "text": "summary"}],
+        }]}),
+    ])
+    monkeypatch.setattr(enrichment.httpx, "post", lambda *args, **kwargs: next(responses))
+    monkeypatch.setattr(enrichment.time, "sleep", sleeps.append)
+
+    assert enrichment._gemini_text("test prompt") == "summary"
+    assert sleeps == [2.0]
+
+
+@pytest.mark.parametrize("headers", [{}, {"Retry-After": "120"}, {"Retry-After": "not-a-number"}])
+def test_gemini_429_without_safe_short_retry_after_stops_batch(monkeypatch, headers):
+    _configure(monkeypatch)
+    calls = []
+    monkeypatch.setattr(
+        enrichment.httpx,
+        "post",
+        lambda *args, **kwargs: calls.append(1) or _response(429, headers=headers),
+    )
+    monkeypatch.setattr(enrichment.time, "sleep", lambda _: pytest.fail("must not sleep or retry"))
+
+    with pytest.raises(enrichment.GeminiBatchStop, match="HTTP 429"):
+        enrichment._gemini_text("test prompt")
+    assert len(calls) == 1
+
+
+def test_gemini_429_is_retried_at_most_once(monkeypatch):
+    _configure(monkeypatch)
+    calls = []
+    monkeypatch.setattr(
+        enrichment.httpx,
+        "post",
+        lambda *args, **kwargs: calls.append(1) or _response(429, headers={"Retry-After": "1"}),
+    )
+    monkeypatch.setattr(enrichment.time, "sleep", lambda _: None)
+
+    with pytest.raises(enrichment.GeminiBatchStop, match="HTTP 429"):
+        enrichment._gemini_text("test prompt")
+    assert len(calls) == 2
