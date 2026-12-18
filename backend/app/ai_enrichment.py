@@ -39,6 +39,7 @@ def _gemini_text(prompt: str) -> str:
     headers = {"x-goog-api-key": settings.gemini_api_key, "Content-Type": "application/json"}
     body = {"model": settings.gemini_model, "store": False, "input": prompt}
     payload = None
+    rate_limit_retried = False
     for attempt in range(3):
         try:
             response = httpx.post(
@@ -49,8 +50,23 @@ def _gemini_text(prompt: str) -> str:
             )
             _last_gemini_request_at = time.monotonic()
             if response.status_code == 429:
-                # A 429 may represent the daily quota, so never retry it and burn more quota.
-                raise GeminiBatchStop("Gemini API HTTP 429; stopping this enrichment batch to protect quota.")
+                # Only retry when the provider explicitly supplies a short Retry-After.
+                # Long/missing delays may represent daily quota exhaustion; defer those
+                # messages to a later scheduled batch instead of consuming more quota.
+                retry_after = response.headers.get("Retry-After", "").strip()
+                try:
+                    retry_seconds = float(retry_after)
+                except (TypeError, ValueError):
+                    retry_seconds = None
+                if (
+                    not rate_limit_retried
+                    and retry_seconds is not None
+                    and 0 <= retry_seconds <= 30
+                ):
+                    rate_limit_retried = True
+                    time.sleep(retry_seconds)
+                    continue
+                raise GeminiBatchStop("Gemini API HTTP 429 without a safe short Retry-After; stopping this enrichment batch.")
             if response.status_code in (500, 502, 503, 504):
                 if attempt < 2:
                     time.sleep(2 ** (attempt + 1))
