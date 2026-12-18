@@ -65,7 +65,7 @@ def _gemini_text(prompt: str) -> str:
                     and 0 <= retry_seconds <= 30
                 ):
                     rate_limit_retried = True
-                    time.sleep(retry_seconds)
+                    time.sleep(max(retry_seconds, MIN_GEMINI_REQUEST_INTERVAL_SECONDS))
                     continue
                 raise GeminiBatchStop("Gemini API HTTP 429 without a safe short Retry-After; stopping this enrichment batch.")
             if response.status_code in (500, 502, 503, 504):
