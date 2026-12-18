@@ -36,7 +36,7 @@ def test_gemini_429_retries_once_when_short_retry_after_is_explicit(monkeypatch)
     monkeypatch.setattr(enrichment.time, "sleep", sleeps.append)
 
     assert enrichment._gemini_text("test prompt") == "summary"
-    assert sleeps == [2.0]
+    assert sleeps == [enrichment.MIN_GEMINI_REQUEST_INTERVAL_SECONDS]
 
 
 @pytest.mark.parametrize("headers", [{}, {"Retry-After": "120"}, {"Retry-After": "not-a-number"}])
