@@ -109,3 +109,20 @@ def test_retry_after_rejects_invalid_or_excessive_http_date(header):
     now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
 
     assert enrichment._retry_after_seconds(header, now=now) is None
+
+
+def test_gemini_http_error_does_not_expose_provider_response_body(monkeypatch):
+    _configure(monkeypatch)
+    marker = "private-provider-response-marker"
+    response = httpx.Response(
+        400,
+        text=marker,
+        request=httpx.Request("POST", URL),
+    )
+    monkeypatch.setattr(enrichment.httpx, "post", lambda *args, **kwargs: response)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        enrichment._gemini_text("test prompt")
+
+    assert "HTTP 400" in str(exc_info.value)
+    assert marker not in str(exc_info.value)

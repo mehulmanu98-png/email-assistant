@@ -95,7 +95,7 @@ def _gemini_text(prompt: str) -> str:
                     continue
                 raise GeminiBatchStop(f"Gemini API temporary HTTP {response.status_code}; stopping this enrichment batch.")
             if response.is_error:
-                raise RuntimeError(f"Gemini API HTTP {response.status_code}: {response.text[:500]}")
+                raise RuntimeError(f"Gemini API HTTP {response.status_code}")
             payload = response.json()
             break
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
