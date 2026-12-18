@@ -68,3 +68,17 @@ def test_gemini_429_is_retried_at_most_once(monkeypatch):
     with pytest.raises(enrichment.GeminiBatchStop, match="HTTP 429"):
         enrichment._gemini_text("test prompt")
     assert len(calls) == 2
+
+
+def test_gemini_429_on_final_attempt_stops_batch_without_falling_through(monkeypatch):
+    _configure(monkeypatch)
+    responses = iter([
+        _response(503),
+        _response(503),
+        _response(429, headers={"Retry-After": "1"}),
+    ])
+    monkeypatch.setattr(enrichment.httpx, "post", lambda *args, **kwargs: next(responses))
+    monkeypatch.setattr(enrichment.time, "sleep", lambda _: None)
+
+    with pytest.raises(enrichment.GeminiBatchStop, match="HTTP 429"):
+        enrichment._gemini_text("test prompt")
