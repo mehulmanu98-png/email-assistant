@@ -1,35 +1,73 @@
 name: CI
+
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+
+concurrency:
+  group: email-assistant-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
-  backend:
+  validate:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install -r backend/requirements.txt
-      - run: python -m compileall -q app
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Compile backend
+        run: python -m compileall -q app
         working-directory: backend
-      - run: PYTHONPATH="$PWD" pytest -q
+
+      - name: Test backend
+        run: PYTHONPATH="$PWD" pytest -q
         working-directory: backend
-  frontend:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - run: npm install
+
+      - name: Install frontend dependencies
+        run: npm install
         working-directory: frontend
-      - run: npm run build
+
+      - name: Build frontend
+        run: npm run build
         working-directory: frontend
-      - run: npm run test:session
+
+      - name: Test frontend session
+        run: npm run test:session
         working-directory: frontend
-      - run: bash -n scripts/setup-local.sh scripts/deploy-cloud-run.sh scripts/backup-neon.sh scripts/restore-neon.sh
-      - run: bash scripts/test-backup-restore.sh
-      - run: python3 -m py_compile scripts/upload-backup-google-drive.py
-      - run: docker build -t email-assistant-cloud-run .
+
+      - name: Validate shell scripts
+        run: bash -n scripts/setup-local.sh scripts/deploy-cloud-run.sh scripts/backup-neon.sh scripts/restore-neon.sh
+
+      - name: Test backup and restore
+        run: bash scripts/test-backup-restore.sh
+
+      - name: Compile Google Drive backup helper
+        run: python3 -m py_compile scripts/upload-backup-google-drive.py
+
+      - name: Build Cloud Run Docker image
+        run: docker build -t email-assistant-cloud-run .
