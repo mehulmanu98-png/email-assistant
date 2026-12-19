@@ -152,6 +152,7 @@ def recover_stale_sending_drafts(
                     draft_model.provider_sent_id.is_(None),
                 )
                 .values(status="send_uncertain")
+                .execution_options(synchronize_session=False)
             )
             total += max(0, result.rowcount or 0)
         db.commit()
