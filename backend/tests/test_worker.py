@@ -130,6 +130,68 @@ def test_sync_job_outcome_log_contains_operational_metadata_only(caplog):
 
 
 
+
+def test_stale_sending_drafts_become_uncertain_without_resend():
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from app.db import Base
+    from app.models import User, EmailAccount, EmailMessage, ReplyDraft, ForwardDraft, OutboundDraft
+    from app.worker import recover_stale_sending_drafts, STALE_SEND_MINUTES
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = factory()
+    now = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc)
+    old = now - timedelta(minutes=STALE_SEND_MINUTES + 1)
+    recent = now - timedelta(minutes=5)
+
+    user = User(email="stale-send@example.test", password_hash="test")
+    db.add(user)
+    db.flush()
+    account = EmailAccount(user_id=user.id, provider="icloud", email="sender@example.test")
+    db.add(account)
+    db.flush()
+    message = EmailMessage(
+        user_id=user.id, account_id=account.id,
+        provider_message_id="source-1", thread_key="thread-1", sender="sender@example.test",
+    )
+    db.add(message)
+    db.flush()
+
+    stale_reply = ReplyDraft(user_id=user.id, message_id=message.id, status="sending",
+                             created_at=old, updated_at=old)
+    stale_forward = ForwardDraft(user_id=user.id, message_id=message.id, status="sending",
+                                 updated_at=old)
+    stale_outbound = OutboundDraft(user_id=user.id, account_id=account.id, status="sending",
+                                   created_at=old, updated_at=old)
+    recent_reply = ReplyDraft(user_id=user.id, message_id=message.id, status="sending",
+                              created_at=recent, updated_at=recent)
+    already_sent = OutboundDraft(user_id=user.id, account_id=account.id, status="sending",
+                                 provider_sent_id="provider-accepted-1", created_at=old, updated_at=old)
+    db.add_all([stale_reply, stale_forward, stale_outbound, recent_reply, already_sent])
+    db.commit()
+
+    recovered = recover_stale_sending_drafts(now=now, db_session=db)
+    assert recovered == 3
+    for draft in (stale_reply, stale_forward, stale_outbound, recent_reply, already_sent):
+        db.refresh(draft)
+    assert stale_reply.status == "send_uncertain"
+    assert stale_forward.status == "send_uncertain"
+    assert stale_outbound.status == "send_uncertain"
+    assert recent_reply.status == "sending"
+    assert already_sent.status == "sending"
+    assert recover_stale_sending_drafts(now=now, db_session=db) == 0
+    db.close()
+    engine.dispose()
+
+
 def test_scheduled_worker_lease_exceeds_workflow_timeout():
     from app.worker import SCHEDULED_RUN_TIMEOUT_MINUTES, WORKER_LEASE_MINUTES
 
