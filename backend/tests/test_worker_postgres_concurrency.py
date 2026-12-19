@@ -55,12 +55,16 @@ def test_postgres_concurrent_first_acquire_has_exactly_one_winner(postgres_worke
     winners = [token for token in results if token]
     assert len(winners) == 1
 
-    # The losing caller must not be able to clear the winner's lease.
+    # The losing caller and an unrelated stale token cannot clear the winner.
     assert worker.acquire_worker_lease() is None
     worker.release_worker_lease("not-the-owner")
     assert worker.acquire_worker_lease() is None
     worker.release_worker_lease(winners[0])
-    assert worker.acquire_worker_lease()
+
+    # A clean release must allow a subsequent owner to acquire and release.
+    third = worker.acquire_worker_lease()
+    assert third
+    worker.release_worker_lease(third)
 
 
 def test_postgres_concurrent_expired_lease_reclaim_has_one_owner(postgres_worker_sessions):
@@ -85,3 +89,7 @@ def test_postgres_concurrent_expired_lease_reclaim_has_one_owner(postgres_worker
     worker.release_worker_lease("expired-owner")
     assert worker.acquire_worker_lease() is None
     worker.release_worker_lease(winners[0])
+
+    replacement = worker.acquire_worker_lease()
+    assert replacement
+    worker.release_worker_lease(replacement)
