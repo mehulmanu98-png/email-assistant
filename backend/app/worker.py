@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timedelta, timezone, time as datetime_time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select, or_, delete
+from sqlalchemy import select, or_, delete, update
 from sqlalchemy.exc import IntegrityError
 from .db import SessionLocal, init_db
 from .models import SyncJob, EmailAccount, ScheduleRun, UserSettings, WorkerLease, ReplyDraft, ForwardDraft, OutboundDraft, EmailMessage, ActivityLog, EmailOpenTracking
@@ -115,6 +115,50 @@ def cleanup_expired_reply_drafts(
         if deleted:
             log.info("Removed %s expired unsent reply draft(s).", deleted)
         return deleted
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        if owns_session:
+            db.close()
+
+
+
+# An interrupted provider call has an unknowable outcome. Mark stale attempts
+# uncertain for manual review; never put them back into the send queue.
+STALE_SEND_MINUTES = SCHEDULED_RUN_TIMEOUT_MINUTES + 10
+
+
+def recover_stale_sending_drafts(
+    now: datetime | None = None,
+    stale_minutes: int = STALE_SEND_MINUTES,
+    db_session=None,
+) -> int:
+    """Mark abandoned sending drafts uncertain without automatically resending."""
+    if stale_minutes < SCHEDULED_RUN_TIMEOUT_MINUTES:
+        raise ValueError("Stale-send recovery cutoff cannot be shorter than the scheduled runner timeout.")
+    current = _as_utc(now or datetime.now(timezone.utc))
+    cutoff = current - timedelta(minutes=stale_minutes)
+    owns_session = db_session is None
+    db = db_session or SessionLocal()
+    total = 0
+    try:
+        for draft_model in (ReplyDraft, ForwardDraft, OutboundDraft):
+            result = db.execute(
+                update(draft_model)
+                .where(
+                    draft_model.status == "sending",
+                    draft_model.updated_at < cutoff,
+                    draft_model.provider_sent_id.is_(None),
+                )
+                .values(status="send_uncertain")
+                .execution_options(synchronize_session=False)
+            )
+            total += max(0, result.rowcount or 0)
+        db.commit()
+        if total:
+            log.warning("Marked %s stale outgoing draft(s) send_uncertain; no automatic resend was attempted.", total)
+        return total
     except Exception:
         db.rollback()
         raise
@@ -466,6 +510,9 @@ def run_scheduled_batch(max_jobs: int = 100) -> int:
         return 0
     try:
         expired_replies = cleanup_expired_reply_drafts()
+        uncertain_sends = recover_stale_sending_drafts()
+        if uncertain_sends:
+            log.warning("Recovered %s interrupted outgoing draft(s) as uncertain; manual review is required.", uncertain_sends)
         if expired_replies:
             log.info("Automatic reply-draft expiry cleanup removed %s row(s).", expired_replies)
         recovered = recover_stale_jobs()
@@ -503,11 +550,15 @@ def main() -> None:
     init_db()
     log.info("Worker running: mailbox sync and configured background email/attachment summaries enabled; proactive notifications disabled.")
     next_expiry_cleanup = 0.0
+    next_send_recovery = 0.0
     while True:
         try:
             if time.monotonic() >= next_expiry_cleanup:
                 cleanup_expired_reply_drafts()
                 next_expiry_cleanup = time.monotonic() + 3600
+            if time.monotonic() >= next_send_recovery:
+                recover_stale_sending_drafts()
+                next_send_recovery = time.monotonic() + 3600
             schedule_due_syncs()
             did_send = run_send_once()
             did_sync = run_once()
